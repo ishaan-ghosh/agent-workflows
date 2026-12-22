@@ -1,11 +1,12 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from handoff import capture, store, load, verify
+from handoff import capture, store, load, verify, transition_prompt
 
 
 class HandoffTests(unittest.TestCase):
@@ -50,6 +51,44 @@ class HandoffTests(unittest.TestCase):
         self.assertNotIn('Pending review',file.read_text())
         file.write_text('{}')
         with self.assertRaises(ValueError): load(key,self.directory)
+
+    def test_failed_private_writes_allow_identical_retries(self):
+        record=self.record()
+        script="""
+import resource, signal, sys
+from pathlib import Path
+from handoff import capture, store, transition_prompt
+root, note, directory, key = sys.argv[1:]
+record = capture(Path(root), note, [])
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8))
+try:
+    if key:
+        transition_prompt(record, key, [], Path(directory))
+    else:
+        store(record, Path(directory))
+except OSError as exc:
+    import errno
+    if exc.errno != errno.EFBIG:
+        raise
+else:
+    raise AssertionError('Expected capped write to fail')
+"""
+        def interrupt(key):
+            subprocess.run([sys.executable,'-B','-c',script,self.repo,self.note,self.directory,key],
+                           cwd=Path(__file__).resolve().parent,check=True)
+        interrupt('')
+        self.assertEqual(list(self.directory.iterdir()),[])
+        key=store(record,self.directory)
+        interrupt(key)
+        self.assertEqual(list(self.directory.iterdir()),[self.directory/(key+'.json')])
+        prompt=Path(transition_prompt(record,key,[],self.directory))
+        self.assertIn(key,prompt.read_text())
+        self.assertEqual(prompt.stat().st_mode & 0o777,0o600)
+        prompt.write_bytes(b'personal')
+        with self.assertRaisesRegex(ValueError,'Prompt changed'):
+            transition_prompt(record,key,[],self.directory)
+        self.assertEqual(prompt.read_bytes(),b'personal')
 
     def test_same_status_different_bytes(self):
         self.commit()

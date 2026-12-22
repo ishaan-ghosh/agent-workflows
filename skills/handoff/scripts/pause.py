@@ -1,5 +1,6 @@
 """Save a private note from stdin and create a self-contained resume prompt."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -20,7 +21,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def write_private(directory, name, body, replace=None):
+def write_private(directory, name, body):
     """Publish via a pinned directory. Never write through an existing entry."""
     tmp = '.pause-' + secrets.token_hex(16)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
@@ -29,17 +30,9 @@ def write_private(directory, name, body, replace=None):
             stream.write(body)
             stream.flush()
             os.fsync(stream.fileno())
-        if replace is None:
-            os.link(tmp, name, src_dir_fd=directory, dst_dir_fd=directory)
-        else:
-            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Unsafe existing note')
-            old = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-            with os.fdopen(old, 'rb') as stream:
-                require(os.path.samestat(info, os.fstat(old)), 'Note replaced during update')
-                require(hashlib.file_digest(stream, 'sha256').hexdigest() == replace, 'Note changed')
-            os.replace(tmp, name, src_dir_fd=directory, dst_dir_fd=directory)
-            return
+            info = os.fstat(stream.fileno())
+        os.link(tmp, name, src_dir_fd=directory, dst_dir_fd=directory)
+        return info
     finally:
         try:
             os.unlink(tmp, dir_fd=directory)
@@ -50,6 +43,63 @@ def write_private(directory, name, body, replace=None):
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
+def checked_note(directory, name, digest):
+    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Unsafe existing note')
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, 'rb') as stream:
+        require(os.path.samestat(info, os.fstat(fd)), 'Note replaced during update')
+        require(hashlib.file_digest(stream, 'sha256').hexdigest() == digest, 'Note changed')
+    return info
+
+
+def restore(archive, source, directory, name):
+    # Never replace a path that an editor recreated while the note was moved.
+    os.link(source, name, src_dir_fd=archive, dst_dir_fd=directory, follow_symlinks=False)
+    os.unlink(source, dir_fd=archive)
+
+
+@contextmanager
+def refresh(root, directory, note, body, replace):
+    original = checked_note(directory, note.name, replace)
+    folder = note.parent / ('.pause-' + secrets.token_hex(16))
+    for leaf in ('previous.md', 'attempt.md'):
+        require(h.git(root, 'check-ignore', '--', str(folder/leaf)), 'Backup must be ignored')
+    os.mkdir(folder.name, 0o700, dir_fd=directory)
+    archive = os.open(folder.name, DIR, dir_fd=directory)
+    try:
+        # Move the actual entry, then recheck it. An editor can ignore flock
+        # and change either the contents or the inode after the first check.
+        os.rename(note.name, 'previous.md', src_dir_fd=directory, dst_dir_fd=archive)
+        try:
+            moved = checked_note(archive, 'previous.md', replace)
+            require(os.path.samestat(original, moved), 'Note replaced during update')
+            published = write_private(directory, note.name, body)
+        except BaseException:
+            restore(archive, 'previous.md', directory, note.name)
+            raise
+        try:
+            yield str(folder/'previous.md')
+        except BaseException:
+            # Keep the failed attempt for recovery. If it became an editor's
+            # version, return that version to its name instead of discarding it.
+            os.rename(note.name, 'attempt.md', src_dir_fd=directory, dst_dir_fd=archive)
+            try:
+                attempt = checked_note(archive, 'attempt.md', h.sha(body))
+                require(os.path.samestat(published, attempt), 'Saved note replaced')
+            except BaseException:
+                restore(archive, 'attempt.md', directory, note.name)
+                raise
+            restore(archive, 'previous.md', directory, note.name)
+            raise
+    except BaseException:
+        print(f'Check private recovery directory {folder} before retrying.', file=sys.stderr)
+        raise
+    finally:
+        os.close(archive)
+
+
+@contextmanager
 def save(root, name, body, replace):
     note = Path(name)
     require(str(note) == name and note.suffix == '.md' and
@@ -72,7 +122,12 @@ def save(root, name, body, replace):
             directory = child
         # Serialize cooperating writers across the digest check and replacement.
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        write_private(directory, note.name, body, replace)
+        if replace is None:
+            write_private(directory, note.name, body)
+            yield None
+        else:
+            with refresh(root, directory, note, body, replace) as backup:
+                yield backup
     finally:
         os.close(directory)
 
@@ -118,13 +173,14 @@ def main():
     body = sys.stdin.buffer.read()
     for name in args.evidence:
         h.regular_digest(root, name)
-    save(root, args.note, body, args.replace)
-    record = h.capture(root, args.note, args.evidence)
-    require(record['digest'] == h.sha(body), 'Saved note changed')
-    key = h.store(record)
-    require(not h.verify(root, record), 'Checkpoint changed during capture')
+    with save(root, args.note, body, args.replace) as backup:
+        record = h.capture(root, args.note, args.evidence)
+        require(record['digest'] == h.sha(body), 'Saved note changed')
+        key = h.store(record)
+        path = prompt(record, key, agents)
+        require(not h.verify(root, record), 'Checkpoint changed during capture')
     print(json.dumps(dict(status='matched', id=key, root=str(root), note_sha256=record['digest'],
-                          prompt_path=prompt(record, key, agents))))
+                          prompt_path=path, backup_path=backup)))
 
 
 if __name__ == '__main__':

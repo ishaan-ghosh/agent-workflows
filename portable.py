@@ -14,7 +14,7 @@ import zipfile
 
 from adapters import candidate_digest,status_line
 from bundle import checked,describe,digest,relative,require,verify
-from claude_switch import OLD,NEW,read,transition,optional,plugin_files,preview_cache,verify_cache,verify_cache_files,unrelated
+from claude_switch import OLD,NEW,read,transition,optional,plugin_files,preview_cache,verify_cache,check_marker,preflight_cache,unrelated
 from shared_runtime import fingerprint,materialize,provision
 
 
@@ -198,6 +198,8 @@ def preview_source(market,settings,installed,history,can_replace,cancelling):
             # bytes. Never activate it or redirect a foreign cache entry.
             cache=preview_cache(installed,market)
             require(entries[0]['installPath']==str(cache) and cache.is_dir(),'Unexpected cache')
+            # The native update writes a retirement marker here.
+            check_marker(cache)
             list(plugin_files(cache))
         else:
             verify_cache(installed,market)
@@ -289,16 +291,7 @@ def _manage_claude(action,home,release,plugin,sha,writer):
     indexed=NEW in optional(installed).get('plugins',{})
     if prior or (action=='install' and not indexed):
         destination=prior if action=='rollback' else market
-        cache=preview_cache(installed,destination)
-        # lexists also returns False for ENOTDIR and permission errors.
-        try:
-            cache.lstat()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            raise ValueError('Unexpected cache path') from exc
-        else:
-            verify_cache_files(cache,destination,retained=indexed)
+        preflight_cache(installed,destination,retained=indexed)
     status=settings.get('statusLine')
     require('statusLine' not in settings or isinstance(status,dict),'Unsupported status line')
     resume=phase in ('installing','rolling-back')
