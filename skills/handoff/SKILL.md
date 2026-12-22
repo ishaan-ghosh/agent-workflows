@@ -1,0 +1,21 @@
+---
+name: handoff
+description: Pause the current session at a safe boundary and return a verified next-session prompt path when the user asks for a handoff. For resuming a saved checkpoint use worktree-handoff.
+---
+
+# Pause and hand off
+
+Act in the current orchestrator. Stop starting new work. Finish the smallest coherent step already underway and check its result. Avoid leaving a half-written change, an operation in flight or a large unfinished step that needs the conversation to reconstruct. If blocked, checkpoint the exact partial state. Do not commit, switch branches, close sessions, interrupt commands or kill agents as part of this request.
+
+1. Check this session's agents, jobs, pending results and other writers. Let running work reach a safe checkpoint. Collect available results. Record each active ID, ownership, worktree, status, output location and how to collect it. Distinguish confirmed idle from unknown. Do not assume another session can inherit live agents.
+2. Identify the actual task worktree from the work performed, even when the session started in a parent directory. Follow project instructions and its handoff template. Use its ignored note location. Otherwise choose a new named note under `.agent/local/handoffs/`. Verify with `git check-ignore` before writing. Preserve unrelated notes, uncommitted work and active audits. If several worktrees are involved, identify the primary one and record the others and their independent status. Never guess an ambiguous target. If there is no safe ignored location, report the blocker and give a sanitized in-chat handoff.
+3. Prepare a concise self-contained note with the goal, decisions, progress, exact paths and refs, changed files, validation results and gaps, review status, running agents and jobs, unresolved risks, approval boundaries and the first concrete next action. Include the helper path below for a client without the skill. Exclude secrets, raw logs and private data. Tell the next orchestrator to maximize safe parallelism on independent high-impact work with disjoint write ownership, central integration, testing, independent review and security checks. Defer minor issues unless essential to functionality or security.
+4. Use Python 3.11+ from the target worktree. Use the helper from the installed worktree-handoff skill. Replace HELPER and NOTE with the quoted helper path and repository-relative note. Pipe the complete sanitized note to the installed writer on standard input using a quoted heredoc. Never save by redirecting to the note or editing it directly. The writer accepts named Markdown notes under `.agent/local/handoffs/` and `.pi/local/handoffs/`. Prefer a fresh named note for every checkpoint, including late returns. Before any replacement, confirm exclusive access through verification, including other agents and editors. Require a regular single-link note owned by this task. Make a separate private backup in an ignored directory using exclusive creation without following links. Verify that its SHA-256 matches the original. Keep the backup and preserve prior context. Only then pass `--replace PRIOR_SHA256` with that digest. If any check fails, leave the original alone and report the blocker. If capture fails after replacement, retain both versions and reconcile before retrying. Stop on conflicts, links or unsupported locations.
+
+```sh
+python3 -I -B PAUSE_SCRIPT NOTE
+```
+
+Append `--running-agent ID` for each known active agent, or `--no-running-agents` only when confirmed. For unknown status omit both. Bind only specific sanitized evidence with repeated `--evidence FILE` if needed. Check for `matched`, the expected root and an existing absolute `prompt_path`. Run `python3 -I -B HELPER resume ID` with the full returned ID to verify. If checks fail, preserve both states and report the gap.
+
+5. If work remains active or status is unknown, give the interim prompt path and say to leave the session open. Fold in late returns while available, update the note and recapture. Report the latest verified absolute prompt path returned by the writer in chat as a copyable “Read this file and start” instruction. Include the full ID, worktree, running agents and whether it is safe to close. Only say it is safe when agent results are saved, jobs and writes are settled and verification passes. Then pause.

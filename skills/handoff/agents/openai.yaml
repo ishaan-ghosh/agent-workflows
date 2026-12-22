@@ -1,0 +1,4 @@
+interface:
+  display_name: "Handoff"
+  short_description: "Pause safely and prepare a verified session handoff"
+  default_prompt: "Use $handoff to pause safely and give me the next-session prompt path."

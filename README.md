@@ -15,6 +15,27 @@ Once installed, both clients can use the shared workflows from any project. Ther
 
 A new user needs the shared runtime and the adapter for each client they use. Cloning this repository alone activates neither client. Current source builds read pinned Git objects from sibling claude-code-setup and codex-setup checkouts. See [installation and rollback](catalog/README.md) for the local preview. The portable installer is available as a local build. It has not been published. Models can follow newer family aliases independently of the installed workflow version.
 
+## Pause for a handoff
+
+With the Balanced shared runtime installed, run `python3 -B install_handoff.py plan`,
+then `python3 -B install_handoff.py install` and `python3 -B install_handoff.py check`
+from this checkout. This optional personal command is separate from the portable
+installer. It writes a Codex skill under `~/.agents/skills/handoff/`, a Claude
+Code skill under `~/.claude/skills/handoff/` and a Gemini CLI command at
+`~/.gemini/commands/handoff.toml`. Existing conflicting files stop installation.
+Keep the referenced shared release available for the command and older handoffs.
+All three commands use the installed Codex skill's Python writer, even when the
+Codex CLI is absent. It saves ignored Markdown notes under
+`.agent/local/handoffs/` or `.pi/local/handoffs/`. The prompt includes a
+verification command for sessions without the resume skill.
+
+Type `$handoff` in Codex or `/handoff` in Claude Code or Gemini CLI. The
+orchestrator finishes a coherent step, saves the task state in the project's
+ignored handoff area and gives you a prompt file path. If agents are still
+working or their status is unknown, keep the original session open. Collect
+late results and use the newest verified prompt. A fresh session may have no
+access to the old agents. The command leaves the decision to exit with you.
+
 ## Portable installer preview
 
 For a source build, place full clones of [claude-code-setup](https://github.com/ishaan-ghosh/claude-code-setup) and [codex-setup](https://github.com/ishaan-ghosh/codex-setup) beside this checkout. Fetch tags and history so Git can resolve the revisions in `catalog/manifest.json` and `claude_integration.py`. The Codex runtime uses four reviewed changes in `catalog/runtime-overlay.json`. The build checks the source and resulting hashes and reads third-party notices from the pinned revision. Local edits in the sibling checkouts are unnecessary.
