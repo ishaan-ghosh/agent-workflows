@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -360,6 +361,91 @@ class ClaudeRecovery(unittest.TestCase):
         self.cli.assert_not_called()
         self.assertFalse(self.settings.exists())
 
+    def test_missing_cache_requires_writable_nearest_parent_before_registration(self):
+        parent=self.installed.parent/'cache'
+        parent.mkdir()
+        parent.chmod(0o500)
+        try:
+            if os.access(parent,os.W_OK):
+                self.skipTest('Privileged user bypasses directory write restrictions')
+            with self.assertRaisesRegex(ValueError,'Unexpected cache'):
+                self.invoke('install')
+            self.cli.assert_not_called()
+            for path in (self.registry,self.settings,self.installed,self.state):
+                self.assertFalse(path.exists())
+        finally:
+            parent.chmod(0o700)
+        self.invoke('install')
+        self.invoke('doctor')
+
+    def test_checkout_activation_checks_path_before_any_cli_and_checks_active_bytes(self):
+        import claude_activate
+        from adapters import status_line
+        self.seed_previous()
+        release,plugin,sha=self.package
+        market=self.home/'.local/share/agent-workflows/.local/marketplaces'/sha
+        market.parent.mkdir(parents=True)
+        materialize(plugin,market)
+        info={'source':{'source':'github','repo':'fixture'}}
+        save(self.registry,{'claude-code-setup':info})
+        settings=read(self.settings)
+        settings['extraKnownMarketplaces']=read(self.registry)
+        save(self.settings,settings)
+        data=read(self.installed)
+        data['plugins'][OLD][0]['installPath']=str(self.home)
+        save(self.installed,data)
+        catalog=self.home/'catalog'
+        catalog.mkdir()
+        save(catalog/'candidates.json',dict(balanced=dict(bundle=release.name,claude=sha)))
+        self.enterContext(patch.object(claude_activate,'ROOT',self.home))
+        self.enterContext(patch.object(claude_activate,'verify',return_value=release))
+        self.enterContext(patch.object(claude_activate,'check_candidate'))
+        self.cli.side_effect=lambda args,**kw: subprocess.CompletedProcess(args,1)
+        parent=self.installed.parent/'cache'
+        parent.write_text('keep')
+        for action in ('check','activate'):
+            with patch('sys.argv',['claude_activate.py',action]), self.assertRaisesRegex(ValueError,'Unexpected cache'):
+                claude_activate.main()
+        self.assertFalse(any(c.args[0][0]!='pgrep' for c in self.cli.call_args_list))
+        parent.unlink()
+        cache=parent/'workflow-preview/dev-setup/1.0.0'
+        shutil.copytree(market/'plugin',cache)
+        settings.update(enabledPlugins={NEW:True},statusLine=status_line(release,settings['statusLine']))
+        save(self.settings,settings)
+        entry=dict(scope='user',version='1.0.0',installPath=str(market/'plugin'))
+        data['plugins'][NEW]=[entry]
+        save(self.installed,data)
+        with patch('sys.argv',['claude_activate.py','check']):
+            with self.assertRaisesRegex(ValueError,'Unexpected cache'):
+                claude_activate.main()
+            entry['installPath']=str(cache)
+            save(self.installed,data)
+            (cache/'extra').write_text('keep')
+            with self.assertRaisesRegex(ValueError,'cache mismatch'):
+                claude_activate.main()
+
+    def test_cancel_never_overwrites_reserved_marker_on_disabled_cache(self):
+        self.invoke('install')
+        self.invoke('rollback')
+        other=self.build('1.0.1')
+        self.stop='update'
+        with self.assertRaises(KeyboardInterrupt):
+            self.invoke('install',other)
+        marker=Path(read(self.installed)['plugins'][NEW][0]['installPath'])/'.orphaned_at'
+        state=self.local/('claude-'+other[2]+'.json')
+        paths=(state,self.registry,self.settings,self.installed)
+        before=[p.read_bytes() for p in paths]
+        self.cli.reset_mock()
+        for create in (marker.mkdir,lambda:marker.write_text('1797919035560'),
+                       lambda:marker.symlink_to(self.home/'missing'),lambda:marker.write_text('keep')):
+            create()
+            with self.assertRaisesRegex(ValueError,'cache mismatch'):
+                self.invoke('rollback',other)
+            self.cli.assert_not_called()
+            self.assertEqual([p.read_bytes() for p in paths],before)
+            marker.rmdir() if marker.is_dir() else marker.unlink()
+        self.invoke('rollback',other)
+
     def test_obstructed_cache_parent_blocks_first_install_and_retry_before_any_write(self):
         self.seed_previous()
         parent=self.installed.parent/'cache/workflow-preview/dev-setup'
@@ -471,7 +557,18 @@ class ClaudeRecovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'cache mismatch'):
             self.invoke('install')
         self.cli.assert_not_called()
+        marker.unlink()
+        marker.mkdir()
+        with self.assertRaisesRegex(ValueError,'cache mismatch'):
+            self.invoke('install')
+        marker.rmdir()
         marker.write_bytes(stamp)
+        alias=self.home/'personal'
+        alias.hardlink_to(marker)
+        with self.assertRaisesRegex(ValueError,'cache mismatch'):
+            self.invoke('install')
+        self.cli.assert_not_called()
+        alias.unlink()
         self.invoke('install')
         self.invoke('doctor')
         self.assertFalse(marker.exists())

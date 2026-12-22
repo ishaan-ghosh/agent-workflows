@@ -8,7 +8,7 @@ import tempfile
 
 from adapters import check_candidate, marketplace, status_line
 from bundle import ROOT, verify
-from claude_switch import OLD, NEW, read, require, transition
+from claude_switch import OLD, NEW, read, require, transition, preflight_activation, verify_cache
 
 
 def main():
@@ -50,14 +50,19 @@ def main():
         require(wrapper==status,'Unexpected active status wrapper')
     else:
         wrapper=status_line(release,status)
+    installed=registry/'installed_plugins.json'
     if market.exists():
         check_candidate(release,'claude',market)
+        if args.action=='check' and not active:
+            preflight_activation(installed,market)
     else:
         require(not active,'Active marketplace absent')
         with tempfile.TemporaryDirectory() as tmp:
             staged=Path(tmp)/'market'
             marketplace(release,staged)
             check_candidate(release,'claude',staged)
+            if args.action!='rollback':
+                preflight_activation(installed,staged)
             if args.action=='activate':
                 market.parent.mkdir(mode=0o700,exist_ok=True)
                 with tempfile.TemporaryDirectory(dir=market.parent) as out:
@@ -77,10 +82,8 @@ def main():
             transition(home,market,wrapper,cli,rollback=args.action=='rollback')
         active=not active
     if active:
-        entries=read(registry/'installed_plugins.json')['plugins'][NEW]
-        require(len(entries)==1 and entries[0]['scope']=='user','Unexpected active installation')
+        verify_cache(installed,market)
         version=read(market/'plugin/.claude-plugin/plugin.json')['version']
-        require(entries[0]['version']==version,'Installed version mismatch')
         print('Balanced preview active',version,'with 30% wrapper')
     else:
         print('GitHub plugin active',old[0]['version'],'Balanced preview verified')

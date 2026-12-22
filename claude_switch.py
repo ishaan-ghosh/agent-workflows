@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import stat
 import tempfile
 from pathlib import Path
 
@@ -68,6 +69,42 @@ def verify_cache(installed,market):
     verify_cache_files(cache,market)
 
 
+def preflight_cache(installed,market,*,retained=False):
+    cache=preview_cache(installed,market)
+    # A missing version can hide a non-directory or an inaccessible parent.
+    # Claude must be able to create the first missing component.
+    path=cache
+    while True:
+        try:
+            info=path.lstat()
+            break
+        except FileNotFoundError:
+            path=path.parent
+        except OSError as exc:
+            raise ValueError('Unexpected cache path') from exc
+    if path==cache:
+        verify_cache_files(cache,market,retained=retained)
+    else:
+        require(stat.S_ISDIR(info.st_mode) and os.access(path,os.W_OK|os.X_OK),
+                'Unexpected cache path or permissions')
+
+
+def preflight_activation(installed,market):
+    if NEW in optional(installed).get('plugins',{}):
+        verify_cache(installed,market)
+    else:
+        preflight_cache(installed,market)
+
+
+def check_marker(cache,*,retained=False):
+    try:
+        info=(cache/'.orphaned_at').lstat()
+    except FileNotFoundError:
+        return
+    require(retained and stat.S_ISREG(info.st_mode) and info.st_nlink==1 and info.st_size==13,
+            'Preview cache mismatch')
+
+
 def plugin_files(root):
     for p in root.iterdir():
         require(not p.is_symlink(),'Unexpected plugin link')
@@ -82,6 +119,7 @@ def verify_cache_files(cache,market,*,retained=False):
     def files(root):
         return {p.relative_to(root):p.read_bytes() for p in plugin_files(root)}
     require(cache.is_dir(),'Preview cache mismatch')
+    check_marker(cache,retained=retained)
     actual=files(cache)
     # Claude stamps retired versions with epoch milliseconds and removes the
     # marker on update. The installed cache must still match exactly.
@@ -112,6 +150,7 @@ def transition(home,market,wrapper,cli,rollback=False,previous=OLD,generated=Fal
     registry=home/'.claude/plugins/known_marketplaces.json'
     installed=home/'.claude/plugins/installed_plugins.json'
     if not rollback:
+        preflight_activation(installed,market)
         if 'workflow-preview' not in optional(registry):
             cli('marketplace','add',str(market),'--scope','user')
         info=read(registry)['workflow-preview']

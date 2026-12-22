@@ -1,5 +1,6 @@
 """Run the personal command installer and handoff helper in disposable homes."""
 import json
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 from bundle import ROOT,build,payload
 
@@ -97,6 +99,80 @@ class HandoffCommand(unittest.TestCase):
         self.assertIn('None reported',Path(done['prompt_path']).read_text())
         self.assertEqual(note.read_text(),'finished')
         check('stale')
+
+    def test_refresh_failure_restores_the_last_resumable_note(self):
+        self.invoke('install')
+        prior=self.pause('working')
+        note=self.repo/'.agent/local/handoffs/current.md'
+        ignore=self.runtime/'.gitignore'
+        original=ignore.read_bytes()
+        ignore.write_bytes(b'')
+        self.assertIn('Local index must be ignored',
+                      self.pause('new','--replace',prior['note_sha256'],ok=False))
+        ignore.write_bytes(original)
+        self.assertEqual(note.read_text(),'working')
+        result=subprocess.run([sys.executable,'-B',self.helper,'resume',prior['id']],
+                              cwd=self.repo,env=self.env,text=True,capture_output=True,check=True)
+        self.assertEqual(json.loads(result.stdout)['status'],'matched')
+        refreshed=self.pause('new','--replace',prior['note_sha256'])
+        backup=self.repo/refreshed['backup_path']
+        self.assertEqual(backup.read_text(),'working')
+        self.assertEqual(backup.parent.stat().st_mode & 0o777,0o700)
+
+    def test_refresh_preserves_an_edit_after_digest_check(self):
+        from skills.handoff.scripts import pause
+        name='.agent/local/handoffs/current.md'
+        note=self.repo/name
+        note.parent.mkdir(parents=True)
+        note.write_bytes(b'old')
+        digest=hashlib.file_digest
+        def edit_after_read(stream,algorithm):
+            result=digest(stream,algorithm)
+            if note.exists() and note.read_bytes()==b'old':
+                note.write_bytes(b'editor')
+            return result
+        with patch('sys.stderr',new=io.StringIO()), patch.object(hashlib,'file_digest',side_effect=edit_after_read):
+            with self.assertRaisesRegex(ValueError,'Note changed'):
+                with pause.save(self.repo,name,b'new',hashlib.sha256(b'old').hexdigest()):
+                    self.fail('Published over an edit')
+        self.assertEqual(note.read_bytes(),b'editor')
+        self.assertEqual(note.stat().st_nlink,1)
+
+    def test_refresh_keeps_competing_creations_and_failed_attempts(self):
+        from skills.handoff.scripts import pause
+        name='.agent/local/handoffs/current.md'
+        note=self.repo/name
+        note.parent.mkdir(parents=True)
+        note.write_bytes(b'old')
+        prior=hashlib.sha256(b'old').hexdigest()
+        self.enterContext(patch('sys.stderr',new=io.StringIO()))
+        with self.assertRaisesRegex(ValueError,'Note changed'):
+            with pause.save(self.repo,name,b'new',prior) as backup:
+                note.write_bytes(b'editor')
+                raise ValueError('capture failed')
+        self.assertEqual(note.read_bytes(),b'editor')
+        self.assertEqual((self.repo/backup).read_bytes(),b'old')
+        write=pause.write_private
+        def recreate(*args):
+            with note.open('xb') as stream:
+                stream.write(b'competing')
+            return write(*args)
+        with patch.object(pause,'write_private',side_effect=recreate):
+            with self.assertRaises(FileExistsError):
+                with pause.save(self.repo,name,b'new',hashlib.sha256(b'editor').hexdigest()):
+                    self.fail('Published over competing creation')
+        self.assertEqual(note.read_bytes(),b'competing')
+        self.assertEqual({p.read_bytes() for p in note.parent.glob('.pause-*/previous.md')},
+                         {b'old',b'editor'})
+
+    def test_refresh_requires_ignored_recovery_files(self):
+        self.invoke('install')
+        (self.repo/'.gitignore').write_text('.agent/local/handoffs/current.md\n')
+        prior=self.pause('old')
+        self.pause('new','--replace',prior['note_sha256'],ok=False)
+        note=self.repo/'.agent/local/handoffs/current.md'
+        self.assertEqual(note.read_text(),'old')
+        self.assertEqual(list(note.parent.iterdir()),[note])
 
     def test_writer_refuses_linked_leaves_parents_and_unignored_notes(self):
         self.invoke('install')
