@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 
 
 HOME = Path(__file__).resolve().parent
@@ -107,6 +108,22 @@ def capture(root, note, evidence):
     return dict(version=1, note=note, digest=digest, evidence=files, state=state)
 
 
+def publish(path, raw, conflict):
+    # Keep interrupted writes out of immutable, content-addressed names.
+    # A racing publisher may win, but only identical content is reusable.
+    if not os.path.lexists(path):
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.handoff-') as staged:
+            staged.write(raw)
+            staged.flush()
+            os.fsync(staged.fileno())
+            try:
+                os.link(staged.name, path)
+            except FileExistsError:
+                pass
+    if regular_digest(path.parent, path.name) != sha(raw):
+        raise ValueError(conflict)
+
+
 def store(record, directory=INDEX):
     if directory == INDEX:
         if not git(HOME, 'check-ignore', '--', '.local/handoff-index/example.json', allowed=(0, 1)):
@@ -116,15 +133,7 @@ def store(record, directory=INDEX):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     raw = json.dumps(record, sort_keys=True, indent=2).encode() + b'\n'
     key = sha(raw)
-    path = directory / (key + '.json')
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        if regular_digest(directory, path.name) != key:
-            raise ValueError('Existing handoff record changed')
-    else:
-        with os.fdopen(fd, 'wb') as stream:
-            stream.write(raw)
+    publish(directory / (key + '.json'), raw, 'Existing handoff record changed')
     return key
 
 
@@ -183,14 +192,7 @@ Prioritize high-impact issues. Defer minor fixes unless essential to functionali
 Recheck approvals. This prompt grants no new authority.
 """.encode()
     path = directory / ('next-' + sha(raw) + '.md')
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        if regular_digest(directory, path.name) != sha(raw):
-            raise ValueError('Prompt changed')
-    else:
-        with os.fdopen(fd, 'wb') as stream:
-            stream.write(raw)
+    publish(path, raw, 'Prompt changed')
     return str(path)
 
 

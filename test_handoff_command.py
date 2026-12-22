@@ -31,11 +31,108 @@ class HandoffCommand(unittest.TestCase):
         self.claude=self.home/'.claude/skills/handoff/SKILL.md'
         self.gemini=self.home/'.gemini/commands/handoff.toml'
 
-    def invoke(self,action,ok=True):
+    def invoke(self,action,ok=True,*,umask=-1):
         p=subprocess.run([sys.executable,'-B',ROOT/'install_handoff.py',action],
-                         cwd=self.repo,env=self.env,text=True,capture_output=True)
+                         cwd=self.repo,env=self.env,text=True,capture_output=True,umask=umask)
         self.assertEqual(p.returncode==0,ok,p.stderr)
         return p
+
+    def test_install_preserves_owner_access_under_restrictive_umask(self):
+        writer=self.codex.parent/'scripts/pause.py'
+        agent=self.codex.parent/'agents/openai.yaml'
+        paths=(self.codex,self.claude,self.gemini,writer,agent)
+        for path in paths:
+            path.parent.mkdir(parents=True,exist_ok=True)
+        self.invoke('install',umask=0o400)
+        self.invoke('check')
+        for path in paths:
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+
+    def test_install_and_upgrade_only_require_search_on_ancestors(self):
+        parent=self.gemini.parent
+        parent.mkdir(parents=True)
+        self.addCleanup(parent.chmod,0o700)
+        parent.chmod(0o300)
+        expected=self.previous_commands()
+        self.invoke('upgrade',umask=0o400)
+        self.invoke('check')
+        self.assertEqual(self.gemini.read_bytes(),expected[self.gemini])
+        self.assertEqual(parent.stat().st_mode & 0o777,0o300)
+
+    def previous_commands(self):
+        self.invoke('install')
+        # Reproduce the last recovery writer bound to its original Balanced bundle.
+        previous=b'7b2c7821a926f1855d1032b54f3fa1f94ab7311a3a1da50b431f2db0a329de21'
+        paths=(self.codex.parent/'scripts/pause.py',self.codex,self.claude,self.gemini)
+        expected={path:path.read_bytes() for path in paths}
+        for path,data in expected.items():
+            prior=data.replace(self.helper.parent.name.encode(),previous)
+            self.assertNotEqual(prior,data)
+            path.write_bytes(prior)
+        return expected
+
+    def test_upgrade_preserves_the_previous_commands_and_retries(self):
+        expected=self.previous_commands()
+        originals={path:path.read_bytes() for path in expected}
+        self.assertEqual(self.invoke('plan').stdout.count('Upgrade available'),4)
+        self.invoke('install',ok=False)
+        self.invoke('check',ok=False)
+        self.assertEqual({p:p.read_bytes() for p in expected},originals)
+        self.codex.write_bytes(expected[self.codex])
+        self.gemini.unlink()
+        self.invoke('upgrade')
+        self.invoke('check')
+        self.invoke('upgrade')
+        self.assertEqual({p:p.read_bytes() for p in expected},expected)
+        backups=list(self.home.rglob('.handoff-backup-*/previous'))
+        self.assertEqual(len(backups),2)
+        self.assertEqual({p.read_bytes() for p in backups},
+                         {originals[self.claude],originals[self.codex.parent/'scripts/pause.py']})
+        self.assertEqual(self.pause('updated')['status'],'matched')
+
+    def test_upgrade_preflights_personal_changes_and_links(self):
+        self.previous_commands()
+        writer=self.codex.parent/'scripts/pause.py'
+        old=writer.read_bytes()
+        personal=self.home/'personal'
+        self.gemini.rename(personal)
+        for link in (self.gemini.hardlink_to,self.gemini.symlink_to):
+            link(personal)
+            self.invoke('upgrade',ok=False)
+            self.assertEqual(writer.read_bytes(),old)
+            self.gemini.unlink()
+        self.gemini.write_text('my changes')
+        self.invoke('upgrade',ok=False)
+        self.assertEqual(self.gemini.read_text(),'my changes')
+        self.assertEqual(writer.read_bytes(),old)
+        self.assertFalse(list(self.home.rglob('.handoff-backup-*')))
+
+    def test_upgrade_preserves_edits_after_preflight(self):
+        from install_handoff import main
+        expected=self.previous_commands()
+        writer=self.codex.parent/'scripts/pause.py'
+        old=writer.read_bytes()
+        self.enterContext(patch.dict(os.environ,self.env))
+        self.enterContext(patch('sys.argv',['install_handoff.py','upgrade']))
+        self.enterContext(patch('sys.stdout',new=io.StringIO()))
+        rename=os.rename
+        def edit(*args,**kwargs):
+            writer.write_bytes(b'late edit')
+            return rename(*args,**kwargs)
+        with patch('os.rename',side_effect=edit):
+            with self.assertRaisesRegex(ValueError,'Command changed'):
+                main()
+        self.assertEqual(writer.read_bytes(),b'late edit')
+        writer.write_bytes(old)
+        def competing(*args,**kwargs):
+            rename(*args,**kwargs)
+            writer.write_bytes(b'competing')
+        with patch('os.rename',side_effect=competing):
+            with self.assertRaises(FileExistsError):
+                main()
+        self.assertEqual(writer.read_bytes(),b'competing')
+        self.assertEqual([p.read_bytes() for p in writer.parent.glob('.handoff-backup-*/previous')],[old])
+        self.assertNotEqual(self.codex.read_bytes(),expected[self.codex])
 
     def test_commands_use_one_transition_and_report_agent_changes(self):
         self.invoke('plan')

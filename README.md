@@ -24,6 +24,23 @@ installer. It writes a Codex skill under `~/.agents/skills/handoff/`, a Claude
 Code skill under `~/.claude/skills/handoff/` and a Gemini CLI command at
 `~/.gemini/commands/handoff.toml`. Existing conflicting files stop installation.
 Keep the referenced shared release available for the command and older handoffs.
+
+To upgrade an existing installation, prepare the current Balanced shared release
+with `python3 -B full_setup.py --profile balanced --prepare-shared`. Keep older
+releases for existing prompts. Run `python3 -B install_handoff.py plan` and
+review the paths. With no other command writers active, run
+`python3 -B install_handoff.py upgrade` followed by
+`python3 -B install_handoff.py check`. Only recognized earlier versions listed
+by path and digest in `catalog/handoff-commands.json` qualify for replacement.
+The upgrade keeps private backups beside the commands and prints their paths.
+If interrupted, inspect those backups and the command paths before retrying.
+The upgrade can resume a mix of old, current and missing files. Resolve personal
+changes separately. The ordinary `install` command still refuses differing files.
+
+The helper publishes complete records and prompts without overwriting existing
+entries. If a write runs out of space, free space and retry. A damaged record
+left by an older version still requires inspection before reuse.
+
 All three commands use the installed Codex skill's Python writer, even when the
 Codex CLI is absent. It saves ignored Markdown notes under
 `.agent/local/handoffs/` or `.pi/local/handoffs/`. The prompt includes a
