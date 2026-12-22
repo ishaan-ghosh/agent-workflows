@@ -1,0 +1,28 @@
+{
+  "source": "claude-code-setup",
+  "revision": "abdde292f9cdfdeb98af4155bb372213d844d15e",
+  "files": {
+    "LICENSE": "fbc28d80f5529ba60c013d3423ab7b15fb3866375c8f70886bb6c368ec5aee6a",
+    "AUDIT-METADATA.md": "a1a650938f42118e64e9b34617a18a019b10d3d916a87b6eec5a761402d50e00",
+    "FINDINGS-SCHEMA.md": "bb0647c1d880a55998cee606b5621e032599d888dd43e9954e9cc8f558e9fb40",
+    "PROFILE-SCHEMA.md": "925770daf74ada3534a3d104c0f0e2031f9c2fa7db30362654a6922bb3efc0b5",
+    "defaults/profiles/commit.yaml": "4751adb036deb224a79dda7d4c7233c9fe104b76a32a16a29f6979735c8a1a3e",
+    "defaults/profiles/pr.yaml": "696c9fde6cde6b95aac95d129d9968b432901b518159bc512c30081fff85ecf8",
+    "defaults/prompts/base.md": "266f43acb170b463c744a1fa1f752bab13cb6cfd3445f93c2785d15f0ca5038f",
+    "defaults/prompts/output-format.md": "c01aa4a1e4fc6db8525c3fc3cbfd87116e384954d374712b6c1aa0d39a9c206b",
+    "defaults/prompts/pr-github-worktree.md": "a5c4dae1802c6b810552a9bc56dc738ee99e1157960a0f693de4b20cff48cfa0",
+    "defaults/prompts/repo-context.md": "59f01f2ecb26462acce16b6520b8089654405fc78fb1a8388ee69fc899cf2520",
+    "defaults/prompts/validation-policy.md": "fbcc05894fdd7d7c06ffb7e8bac5ce417000e2965f35503693c8f77fae002378",
+    "scripts/audit-metadata.mjs": "d047b4f6c9a0423d91710f3900e7d7d6b75b914710fd5514b6a2495ca8619198",
+    "scripts/finalize-audit.mjs": "5ee19ec2d54ae67d57f42fcfc42aadbeb87e89f4c21546cb18d61290f81fe2d3",
+    "scripts/record-stage.mjs": "c3717667bd22283f57808ee82e3b73859caf86ed1fa6e45259684df499179afb",
+    "scripts/snapshot.mjs": "d97177ae7a7682c4e3aaa545f4ae135e898e96000673c63448fe4f5fda6e6927",
+    "scripts/start-audit.mjs": "9f4d2bd9928a0a77edaa6adaf4b780aa93099621d89145d64794599de2eb7ed7",
+    "test/start-audit.test.mjs": "26df2455be2f578c8f5f6024cf767adffffeb437dd6d48a7a1ee078e2bc7f963",
+    "legacy/scripts/audit-metadata.mjs": "d047b4f6c9a0423d91710f3900e7d7d6b75b914710fd5514b6a2495ca8619198",
+    "legacy/scripts/finalize-audit.mjs": "c021ca4c00f5186c89d662b927ee566928fd16b3925f3c9b207a45b3302af311",
+    "legacy/scripts/record-stage.mjs": "e769fd51e8c8cf3665ccc961057444195e1f7f67eb0762a478bee295bc40f320",
+    "legacy/scripts/snapshot.mjs": "d97177ae7a7682c4e3aaa545f4ae135e898e96000673c63448fe4f5fda6e6927",
+    "legacy/scripts/start-audit.mjs": "85fddb1bc55679b3cd3e99715cc00b0b6baa36d01631ea26d1d822d5faaa1109"
+  }
+}

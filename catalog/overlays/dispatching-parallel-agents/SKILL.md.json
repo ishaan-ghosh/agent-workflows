@@ -1,0 +1,27 @@
+[
+  [
+    1,
+    2,
+    "name: superpowers-dispatching-parallel-agents\n"
+  ],
+  [
+    9,
+    10,
+    "You delegate tasks to specialized agents with isolated context. By precisely crafting their instructions and context, you ensure they stay focused and succeed at their task. Choose the smallest useful context fork. Independent tasks usually need no history or only recent turns; tasks that depend on settled decisions may inherit the full context. This preserves focus without discarding required decisions.\n"
+  ],
+  [
+    69,
+    70,
+    ""
+  ],
+  [
+    71,
+    74,
+    "spawn_agent (Luna for bounded work; Sol for complex work): \"Fix agent-tool-abort.test.ts failures\"\nspawn_agent (Luna for bounded work; Sol for complex work): \"Fix batch-completion-behavior.test.ts failures\"\nspawn_agent (Luna for bounded work; Sol for complex work): \"Fix tool-approval-race-conditions.test.ts failures\"\n"
+  ],
+  [
+    78,
+    80,
+    ""
+  ]
+]

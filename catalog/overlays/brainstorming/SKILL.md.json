@@ -1,0 +1,67 @@
+[
+  [
+    1,
+    2,
+    "name: superpowers-brainstorming\n"
+  ],
+  [
+    13,
+    37,
+    ""
+  ],
+  [
+    38,
+    55,
+    "Do NOT invoke any implementation skill, write any code, scaffold any\nproject, or take any implementation action until you have told your\nhuman partner what you intend and they have approved it. This applies\nto EVERY task on EVERY path below — the ceremony scales with the task;\nthe approval gate never does.\n"
+  ],
+  [
+    83,
+    84,
+    "  design, written spec, then the superpowers-writing-plans skill.\n"
+  ],
+  [
+    91,
+    96,
+    "Every path ends with your human partner approving your intent before\nimplementation. A todo list, a single-function utility, a config\nchange — the design may be two sentences in chat, but you MUST present\nit and get approval. \"Simple\" tasks are where unexamined assumptions\ncause the most wasted work. What scales with simplicity is the\nartifact, never the approval.\n"
+  ],
+  [
+    101,
+    102,
+    "| \"This is too simple to need a design\" | Simple means a short design, not no design. Two sentences in chat, then approval. |\n"
+  ],
+  [
+    126,
+    127,
+    "5. **Implement** — proceed with the normal development workflow (TDD applies); no plan document\n"
+  ],
+  [
+    130,
+    137,
+    "3. **Ask clarifying questions** — one at a time, understand purpose/constraints/success criteria\n4. **Propose 2-3 approaches** — with trade-offs and your recommendation\n5. **Present design** — in sections scaled to their complexity, get user approval after each section\n6. **Write design doc** — save to `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` and commit\n7. **Spec self-review** — quick inline check for placeholders, contradictions, ambiguity, scope (see below)\n8. **User reviews written spec** — ask user to review the spec file before proceeding\n9. **Transition to implementation** — invoke superpowers-writing-plans skill to create implementation plan\n"
+  ],
+  [
+    157,
+    158,
+    "    \"Invoke superpowers-writing-plans skill\" [shape=doublecircle];\n"
+  ],
+  [
+    178,
+    179,
+    "    \"User reviews spec?\" -> \"Invoke superpowers-writing-plans skill\" [label=\"approved\"];\n"
+  ],
+  [
+    241,
+    242,
+    "- Use the repository writing guidance if available\n"
+  ],
+  [
+    263,
+    264,
+    "- Invoke the superpowers-writing-plans skill to create a detailed implementation plan\n"
+  ],
+  [
+    265,
+    267,
+    ""
+  ]
+]

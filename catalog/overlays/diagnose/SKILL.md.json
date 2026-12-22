@@ -1,0 +1,17 @@
+[
+  [
+    1,
+    2,
+    "name: codex-diagnose\n"
+  ],
+  [
+    28,
+    29,
+    "10. **HITL bash script.** Last resort. If a human must click, drive _them_ with `references/hitl-loop.template.sh` so the loop is still structured. Captured output feeds back to you.\n"
+  ],
+  [
+    116,
+    117,
+    "**Then ask: what would have prevented this bug?** If the answer involves architectural change (no good test seam, tangled callers, hidden coupling) hand off to the `/codex-improve-architecture` skill with the specifics. Make the recommendation **after** the fix is in, not before — you have more information now than when you started.\n"
+  ]
+]

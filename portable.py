@@ -1,0 +1,418 @@
+"""Install a shared runtime and either or both client adapters. Run plan first."""
+import argparse
+from contextlib import contextmanager, nullcontext
+import fcntl
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+from adapters import candidate_digest,status_line
+from bundle import checked,describe,digest,relative,require,verify
+from claude_switch import OLD,NEW,read,transition,optional,plugin_files,preview_cache,verify_cache,verify_cache_files,unrelated
+from shared_runtime import fingerprint,materialize,provision
+
+
+def unpack():
+    with zipfile.ZipFile(sys.argv[0]) as z:
+        plan=json.loads(z.read('plan.json'))
+        names=z.namelist()
+        require(len(names)==len(set(names)) and set(names)==set(plan['files'])|{'plan.json'},
+                'Installer inventory mismatch')
+        files={}
+        for name,sha in plan['files'].items():
+            relative(name)
+            raw=z.read(name)
+            require(digest(raw)==sha,'Installer content mismatch')
+            files[name]=raw
+    def tree(prefix):
+        return {k[len(prefix):]:v for k,v in files.items() if k.startswith(prefix)}
+    shared=tree('shared/')
+    codex=tree('codex/')
+    require(digest(describe(shared))==plan['lock']['bundle'],'Shared release mismatch')
+    require(fingerprint(codex)==plan['full'],'Codex package mismatch')
+    codex['repair_launcher.mjs']=files['repair_launcher.mjs']
+    return plan,shared,codex,tree('claude/')
+
+
+def layout(home,files):
+    codex_home=Path(os.environ.get('CODEX_HOME') or home/'.codex')
+    require(codex_home.is_absolute(),'CODEX_HOME must be absolute')
+    state=codex_home/'.codex-setup/state.json'
+    path=home/'.local/bin/codex'
+    existing=os.path.lexists(state)
+    separate=os.path.lexists(path)
+    if existing:
+        data=read(state)
+        names=[x['target'] for x in data['resources'] if x['targetRoot']=='local_bin']
+        require(sum(n in names for n in ('codex','codex-managed'))==1,'Unknown launcher layout')
+        separate='codex-managed' in names
+    if separate:
+        spec=json.loads(files['release.json'])
+        rows=[a for a in spec['artifacts'] if a.get('target_root')=='local_bin' and a['target']=='codex']
+        require(len(rows)==1 and rows[0]['source']=='payload/bin/codex','Unexpected launcher')
+        rows[0]['target']='codex-managed'
+        spec['version']+='.sidecar'
+        files['release.json']=json.dumps(spec,sort_keys=True,indent=2).encode()+b'\n'
+    return existing,'codex-managed' if separate else 'codex'
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action',choices=('plan','install','doctor','rollback','check-launcher','repair-launcher'))
+    parser.add_argument('client',choices=('shared','claude','codex','both'))
+    parser.add_argument('--migrate-managed-config',action='store_true')
+    args=parser.parse_args()
+    home=Path.home().resolve()
+    require(Path.home().is_absolute(),'Absolute home required')
+    action=args.action
+    require(not action.endswith('-launcher') or args.client=='codex','Launcher action requires codex only')
+    both=args.client=='both'
+    use_codex=both or args.client=='codex'
+    use_claude=both or args.client=='claude'
+    require(not args.migrate_managed_config or use_codex and action=='install','Invalid migration option')
+    require(args.client!='shared' or action!='rollback','Shared versions are retained for rollback')
+    plan,shared,codex,plugin=unpack()
+    print('Profile',plan['profile'],flush=True)
+    lock=plan['lock']
+    # A competing "both" operation must stop before provisioning either client.
+    with claude_writer(home,action) if use_claude else nullcontext() as writer:
+        release=provision(home,shared,lock['bundle'])
+        print('Shared runtime',release,flush=True)
+        if use_codex:
+            installed,launcher=layout(home,codex)
+            print('Codex launcher',launcher,'existing installation' if installed else 'new installation',flush=True)
+        if use_claude:
+            print('Claude local marketplace',lock['claude'],flush=True)
+        if action=='plan':return
+        if action=='install':
+            release=provision(home,shared,lock['bundle'],apply=True)
+        else:
+            verify(release)
+        if use_codex:
+            manage_codex(action,home,codex,installed,args.migrate_managed_config)
+        if use_claude:
+            _manage_claude(action,home,release,plugin,lock['claude'],writer)
+
+
+SILENT_STATUS=dict(type='command',command='cat >/dev/null',refreshInterval=5)
+
+
+def checksum(data):
+    return digest(json.dumps(data,sort_keys=True).encode())
+
+
+def check_record(record,sha):
+    require(isinstance(record,dict) and record.get('previous') in (OLD,None)
+            and type(record.get('generated')) is bool and type(record.get('owned')) is bool
+            and re.fullmatch('[a-f0-9]{64}',str(record.get('release')))
+            and ('switchFrom' not in record or (
+                isinstance(record['switchFrom'],str) and re.fullmatch('[a-f0-9]{64}',record['switchFrom'])
+                and record['switchFrom']!=sha and record['owned']))
+            and record.get('phase') in ('active','inactive','installing','rolling-back')
+            and record.get('recordHash')==checksum([sha,{k:v for k,v in record.items() if k!='recordHash'}]),
+            'Invalid Claude rollback record')
+
+
+def save_record(state,sha,expected,record,phase):
+    updated={**record,'phase':phase}
+    updated.pop('recordHash',None)
+    updated['recordHash']=checksum([sha,updated])
+    with tempfile.TemporaryDirectory(dir=state.parent) as tmp:
+        staged=Path(tmp)/'state'
+        with staged.open('x') as f:
+            json.dump(updated,f)
+            f.flush()
+            os.fsync(f.fileno())
+        require(optional(state)==expected,'Claude installation history changed')
+        os.replace(staged,state)
+    return updated
+
+
+def preview_source(market,settings,installed,history,can_replace,cancelling):
+    """Only repoint an installer-created, disabled user registration after rollback."""
+    registry=optional(installed.parent/'known_marketplaces.json')
+    declared=settings.get('extraKnownMarketplaces',{})
+    name='workflow-preview'
+    plugins=optional(installed).get('plugins',{})
+    if name not in registry and name not in declared:
+        require('switchFrom' not in history,'Missing previous marketplace')
+        require(NEW not in plugins,'Missing preview registration')
+        return True,None
+    info=registry.get(name,{})
+    source=info.get('source')
+    declaration=declared.get(name,{}).get('source')
+    if source!=declaration:
+        # Claude persists its registry and user settings independently. A
+        # pending install may reconcile only its recorded pair of endpoints.
+        require(history.get('owned') and history.get('phase') in ('installing','rolling-back')
+                and not settings.get('enabledPlugins',{}).get(NEW)
+                and not any(k!=NEW and k.endswith('@'+name) for k in (*plugins,*settings.get('enabledPlugins',{}))),
+                'Unexpected preview registration')
+        incoming=dict(source='directory',path=str(market))
+        if 'switchFrom' in history:
+            outgoing=dict(source='directory',path=str(market.parent/history['switchFrom']))
+            require((source,declaration) in ((incoming,outgoing),(outgoing,incoming)),
+                    'Unexpected preview registration')
+        else:
+            require(history.get('registering') and NEW not in plugins
+                    and ((name not in registry and declaration==incoming)
+                         or (name not in declared and source==incoming)),
+                    'Unexpected preview registration')
+            source=incoming
+    require(isinstance(source,dict) and source.get('source')=='directory'
+            and isinstance(source.get('path'),str),'Unexpected preview registration')
+    current=Path(source.get('path',''))
+    require(current.parent==market.parent and re.fullmatch('[a-f0-9]{64}',current.name)
+            and source==dict(source='directory',path=str(current))
+            and info.get('installLocation',str(current))==str(current),'Preview name occupied by another release')
+    old=history.get('switchFrom')
+    if current==market and not old:
+        return history.get('owned',False),None
+    require(can_replace and (not old or current.name in (old,market.name))
+            and not any(k!=NEW and k.endswith('@'+name) for k in (*plugins,*settings.get('enabledPlugins',{}))),
+            'Preview name occupied by another release')
+    if settings.get('enabledPlugins',{}).get(NEW):
+        require(old and current==market,'Unexpected active preview')
+    entries=plugins.get(NEW,[])
+    prior=market.parent/(old or current.name)
+    local=market.parents[1]
+    previous=read(local/('claude-'+prior.name+'.json'))
+    check_record(previous,prior.name)
+    require(previous['phase']=='inactive' and previous['owned'] and prior.resolve()==prior
+            and candidate_digest(local/'releases'/previous['release'],'claude',prior)==prior.name,
+            'Previous preview is unmanaged, active or changed')
+    if NEW not in plugins and previous.get('registeredOnly') is True:
+        return True,prior
+    require(len(entries)==1 and entries[0].get('scope')=='user','Unexpected preview scope')
+    # The CLI commits registration and cache separately. Either one may
+    # already be restored after a second interruption during cancellation.
+    if old and entries[0]['version']==read(market/'plugin/.claude-plugin/plugin.json')['version']:
+        if cancelling and not settings.get('enabledPlugins',{}).get(NEW):
+            # Only leaving a disabled, interrupted update can tolerate changed
+            # bytes. Never activate it or redirect a foreign cache entry.
+            cache=preview_cache(installed,market)
+            require(entries[0]['installPath']==str(cache) and cache.is_dir(),'Unexpected cache')
+            list(plugin_files(cache))
+        else:
+            verify_cache(installed,market)
+    else:
+        verify_cache(installed,prior)
+    return True,prior
+
+
+def sync_preview(root,settings,installed,destination,cli):
+    registry=root/'plugins/known_marketplaces.json'
+    source=dict(source='directory',path=str(destination))
+    if (optional(registry).get('workflow-preview',{}).get('source')!=source
+            or settings.get('extraKnownMarketplaces',{}).get('workflow-preview',{}).get('source')!=source):
+        cli('marketplace','add',str(destination),'--scope','user')
+    require(read(registry)['workflow-preview']['source']==source,'Different preview source')
+    version=read(destination/'plugin/.claude-plugin/plugin.json')['version']
+    entries=optional(installed).get('plugins',{})
+    if NEW in entries:
+        if entries[NEW][0]['version']!=version:
+            cli('update',NEW,'--scope','user')
+        verify_cache(installed,destination)
+    after=read(root/'settings.json')
+    require(after['extraKnownMarketplaces']['workflow-preview']['source']==source
+            and unrelated(after)==unrelated(settings)
+            and after.get('statusLine')==settings.get('statusLine')
+            and after.get('enabledPlugins',{})==settings.get('enabledPlugins',{}),
+            'Settings changed during preview update')
+
+
+@contextmanager
+def claude_writer(home,action):
+    if action not in ('install','rollback'):
+        yield None
+        return
+    # The home directory is shared across profiles and exists even on first
+    # install. Closing the descriptor releases the lock without stale files.
+    fd=os.open(home,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('Another Claude setup is running in this home. Please retry when it finishes.') from None
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def manage_claude(action,home,release,plugin,sha):
+    with claude_writer(home,action) as writer:
+        _manage_claude(action,home,release,plugin,sha,writer)
+
+
+def _manage_claude(action,home,release,plugin,sha,writer):
+    require(not os.getenv('CLAUDE_CONFIG_DIR'),'Custom Claude configuration root unsupported')
+    client=shutil.which('claude')
+    require(client and shutil.which('node'),'Claude CLI and Node required')
+    root=home/'.claude'
+    require((root/'plugins').resolve()==root/'plugins','Linked Claude configuration root')
+    settings=optional(root/'settings.json')
+    enabled=settings.get('enabledPlugins',{})
+    active=[k for k,v in enabled.items() if v and k.startswith('dev-setup@')]
+    require(active in ([],[OLD],[NEW]),'Unexpected dev-setup plugin selection')
+    local=release.parents[1]
+    market=local/'marketplaces'/sha
+    require(market.resolve()==market,'Linked marketplace')
+    state=local/('claude-'+sha+'.json')
+    installed=root/'plugins/installed_plugins.json'
+    history=optional(state)
+    if os.path.lexists(state):
+        check_record(history,sha)
+        require(history['release']==release.name,'Claude release mismatch')
+    phase=history.get('phase')
+    switching='switchFrom' in history and phase in ('installing','rolling-back')
+    can_switch=(action=='install' and phase in (None,'inactive')) or (
+        switching and action in ('install','rollback'))
+    owned,prior=preview_source(market,settings,installed,history,can_switch and (switching or active!=[NEW]),
+                               switching and action=='rollback')
+    if not market.exists():
+        require(action=='install' and active!=[NEW],'Marketplace missing')
+        market.parent.mkdir(mode=0o700,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=market.parent) as tmp:
+            stage=Path(tmp)/'ready'
+            materialize(plugin,stage)
+            require(candidate_digest(release,'claude',stage)==sha,'Marketplace mismatch')
+            stage.rename(market)
+    require(candidate_digest(release,'claude',market)==sha,'Marketplace drift')
+    # Claude can populate a version directory before recording the install.
+    # Check that directory before registration or disabling the previous plugin.
+    indexed=NEW in optional(installed).get('plugins',{})
+    if prior or (action=='install' and not indexed):
+        destination=prior if action=='rollback' else market
+        cache=preview_cache(installed,destination)
+        # lexists also returns False for ENOTDIR and permission errors.
+        try:
+            cache.lstat()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise ValueError('Unexpected cache path') from exc
+        else:
+            verify_cache_files(cache,destination,retained=indexed)
+    status=settings.get('statusLine')
+    require('statusLine' not in settings or isinstance(status,dict),'Unsupported status line')
+    resume=phase in ('installing','rolling-back')
+    if active==[NEW] or (not prior and indexed):
+        verify_cache(installed,market)
+    if resume or active==[NEW]:
+        require(phase in ('active','installing','rolling-back'),'Missing active Claude rollback record')
+        record=dict(history)
+        if not prior:
+            record.pop('switchFrom',None)
+        if checksum(status)==record['wrapperHash']:
+            require(isinstance(status,dict) and isinstance(status.get('command'),str),'Expected status wrapper')
+            tail=status['command'].partition(' sample | (\n')[2]
+            wrapper=status_line(release,{**status,'command':tail[:-2]})
+            require(wrapper==status,'Status wrapper mismatch')
+        else:
+            require(resume and record['generated']==(status is None),'Status line changed after installation')
+            wrapper=status_line(release,status if status is not None else SILENT_STATUS)
+            require(checksum(wrapper)==record['wrapperHash'],'Status line changed during installation')
+        require(not record['generated'] or wrapper==status_line(release,SILENT_STATUS),
+                'Unexpected generated status line')
+        if resume:
+            require(action!='doctor','Incomplete Claude switch. Retry install or rollback.')
+        elif action!='rollback':
+            print('Claude plugin and status wrapper verified')
+            return
+    else:
+        require(action=='install' and phase in (None,'inactive'),'Packaged Claude plugin inactive')
+        record=dict(previous=OLD if active else None,generated=status is None,release=release.name,owned=owned)
+        if prior:
+            record['switchFrom']=prior.name
+        elif 'workflow-preview' not in optional(root/'plugins/known_marketplaces.json'):
+            record['registering']=True
+        wrapper=status_line(release,status if status is not None else SILENT_STATUS)
+        record['wrapperHash']=checksum(wrapper)
+    if record['previous']==OLD:
+        entries=read(installed)['plugins'][OLD]
+        require(len(entries)==1 and entries[0]['scope']=='user' and entries[0]['version'] in ('0.1.3','0.1.4'),
+                'Unexpected previous plugin')
+    pending=save_record(state,sha,history,record,'rolling-back' if action=='rollback' else 'installing')
+    with tempfile.TemporaryDirectory() as tmp:
+        def cli(*args):
+            # If this installer is killed, the native command may still be
+            # writing. Its inherited descriptor keeps the same lock alive.
+            subprocess.run([client,'plugin',*args],cwd=tmp,timeout=45,check=True,stdout=-3,stderr=-3,
+                           pass_fds=(writer,),
+                           env=dict(os.environ,DISABLE_AUTOUPDATER='1',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1'))
+        partial=record.get('registering') and (
+            ('workflow-preview' in optional(root/'plugins/known_marketplaces.json')) !=
+            ('workflow-preview' in settings.get('extraKnownMarketplaces',{})))
+        if partial or (prior and action=='install'):
+            sync_preview(root,settings,installed,market,cli)
+        transition(home,market,wrapper,cli,rollback=action=='rollback',
+                   previous=record['previous'],generated=record['generated'],resume=resume)
+        # Only restore the former cache after deactivating the incoming plugin.
+        # Keep switchFrom durable until both the CLI and status line are settled.
+        if prior and action=='rollback':
+            sync_preview(root,optional(root/'settings.json'),installed,prior,cli)
+    record.pop('switchFrom',None)
+    record.pop('registering',None)
+    # A pending registration is intent only. A cancelled operation can leave
+    # no registration at all, or can restore the previous profile instead.
+    expected=dict(source='directory',path=str(market))
+    registry=optional(root/'plugins/known_marketplaces.json')
+    declared=optional(root/'settings.json').get('extraKnownMarketplaces',{})
+    record['owned']=(record['owned']
+                     and registry.get('workflow-preview',{}).get('source')==expected
+                     and declared.get('workflow-preview',{}).get('source')==expected)
+    record['registeredOnly']=(record['owned'] and action=='rollback'
+                              and NEW not in optional(installed).get('plugins',{}))
+    save_record(state,sha,pending,record,'inactive' if action=='rollback' else 'active')
+    print('Claude',action,'complete')
+
+
+def manage_codex(action,home,files,installed,migrate):
+    codex_home=Path(os.environ.get('CODEX_HOME') or home/'.codex')
+    data=Path(os.environ.get('CODEX_SETUP_DATA_HOME') or
+              Path(os.environ.get('XDG_DATA_HOME') or home/'.local/share')/'codex-setup')
+    require(data.is_absolute() and data.resolve()==data,'Invalid toolchain root')
+    require(not migrate or not installed,'Config migration is only valid on initial install')
+    if installed:
+        state=read(codex_home/'.codex-setup/state.json')
+        require(state['releaseManifestSha256']==digest(files['release.json']),
+                'Use the matching installer for the installed Codex release')
+    else:
+        require(action=='install','No managed installation')
+    env=dict(os.environ,HOME=str(home),CODEX_HOME=str(codex_home),CODEX_SETUP_DATA_HOME=str(data))
+    for name in ('CODEX_SETUP_ROOT','CODEX_SETUP_NODE','CODEX_SETUP_TOOLCHAIN_ROOT'):
+        env.pop(name,None)
+    with tempfile.TemporaryDirectory() as tmp:
+        repo=Path(tmp).resolve()/'codex'
+        materialize(files,repo)
+        def run(*args):
+            subprocess.run(args,cwd=repo,env=env,check=True)
+        setup=repo/'bin/codex-setup'
+        current=data/'toolchains/current'
+        if action.endswith('-launcher'):
+            run(current/'node/bin/node',repo/'repair_launcher.mjs',action,home,codex_home,data)
+            return
+        if action=='install' and not installed:
+            if not os.path.lexists(current):
+                run(repo/'bin/bootstrap')
+            flags=['--migrate-managed-config'] if migrate else []
+            run(setup,'install','--dry-run',*flags)
+            run(setup,'install',*flags)
+        if action=='rollback':
+            run(setup,'rollback','--dry-run')
+            run(setup,'rollback')
+        else:
+            run(setup,'doctor')
+
+
+if __name__=='__main__':
+    try:
+        main()
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError,zipfile.BadZipFile) as error:
+        sys.exit(f'Setup stopped: {error}')

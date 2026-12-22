@@ -1,0 +1,22 @@
+[
+  [
+    1,
+    2,
+    "name: codex-tdd\n"
+  ],
+  [
+    15,
+    16,
+    "See [tests.md](references/tests.md) for examples and [mocking.md](references/mocking.md) for mocking guidelines.\n"
+  ],
+  [
+    52,
+    54,
+    "- [ ] Identify opportunities for [deep modules](references/deep-modules.md) (small interface, deep implementation)\n- [ ] Design interfaces for [testability](references/interface-design.md)\n"
+  ],
+  [
+    90,
+    91,
+    "After all tests pass, look for [refactor candidates](references/refactoring.md):\n"
+  ]
+]

@@ -1,0 +1,15 @@
+{
+  "claude/audit-verifier.md": "226d14eca3185e037078b1821dc4fcf53b514c8eb86c7ba406fbeb3729f53354",
+  "claude/github-researcher.md": "73a9677eef05555c0f406849a9edd77ad191fea21453c70b80be3f9e574d6192",
+  "claude/repo-explorer.md": "f05bc71db60dc0d92647792c1abb311f9fafbdb69a3cf7281e0fa69b93f33f64",
+  "claude/reviewer.md": "e2be1f4177941ca4a6e5c88da64547616c63710a7c5365c0fbfd977e7b45b69d",
+  "claude/web-researcher.md": "e8ac0d6cf616cbca4211c44b080604b6d7b84bf2e8f76076f376d7415775ed95",
+  "claude/worker.md": "fc9fe952d9eadc963f01687b8af0429a15cd23edf3dc6ac23697a486b6ebd688",
+  "codex/audit_verifier.toml": "49741f4abc8d105b036a9586d2010de38a696b07f5ccb96c7258e0e5ee788303",
+  "codex/complex_worker.toml": "ed129f5c603e42d7061a6cf29c3ccfc9bbbe05bc3ea6b91a2af97df31595004c",
+  "codex/github_researcher.toml": "8fb00a52ff70c2cedb239eac312258552d464a012861bb4685af5d357f9d3b25",
+  "codex/mechanical_worker.toml": "71a39b708e04b533615741ffdbde57a325f82a3cf0fd5a50ad54497ed45aa794",
+  "codex/repo_explorer.toml": "6942a5376beb2fbb9784dd33309e1ea3b56ef23e0d8abb334a76000931ce06af",
+  "codex/reviewer.toml": "065aa8d1a09fbae3b4d3ef2e6b721030a7ff4557ef65b60cd44507e1880bcc57",
+  "codex/web_researcher.toml": "43a17fd4277b55b2ea84cde7fc2cd0be7a11163b830734c934045da521e5c670"
+}

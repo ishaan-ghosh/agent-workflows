@@ -1,0 +1,146 @@
+{
+  "pins": {
+    "claude-code-setup": "abdde292f9cdfdeb98af4155bb372213d844d15e",
+    "codex-setup": "22e37a5721f079b19f2c3ee4e48156a16d02164c"
+  },
+  "files": [
+    {
+      "source": "diagnose/SKILL.md",
+      "codex": "codex-diagnose/SKILL.md",
+      "sha256": "28886402bbfa0470248086eab9106a103b964b76ae9496e63ff0c8a6761b6d13",
+      "codex_sha256": "377bd3e17d74bbac2b4e13dc3a71e037e820239375a630221774462f41f0f53a"
+    },
+    {
+      "source": "diagnose/scripts/hitl-loop.template.sh",
+      "codex": "codex-diagnose/references/hitl-loop.template.sh",
+      "sha256": "b2932630950e5210075bcd6f850e5accf30c101c5367b29eac3a29b4dd8084c8",
+      "codex_sha256": "b2932630950e5210075bcd6f850e5accf30c101c5367b29eac3a29b4dd8084c8"
+    },
+    {
+      "source": "grill-with-docs/SKILL.md",
+      "codex": "codex-grill-with-docs/SKILL.md",
+      "sha256": "c7176600a8bffc9f359102cb041b6686387618b8e1434ba484dd708d45df6d5e",
+      "codex_sha256": "22710b55dc8c36b769374d453f8caea94573eaf3ada745a211b2e683fed0c107"
+    },
+    {
+      "source": "grill-with-docs/ADR-FORMAT.md",
+      "codex": "codex-grill-with-docs/references/ADR-FORMAT.md",
+      "sha256": "f1f36cd3f8d3b6474ddd5855da4e233bfc4ae1a1c5024909ccf11871819a41b2",
+      "codex_sha256": "f1f36cd3f8d3b6474ddd5855da4e233bfc4ae1a1c5024909ccf11871819a41b2"
+    },
+    {
+      "source": "grill-with-docs/CONTEXT-FORMAT.md",
+      "codex": "codex-grill-with-docs/references/CONTEXT-FORMAT.md",
+      "sha256": "8f6baaa3b1c91644bd7c600196b1aee781d5f525c7c345db8cdfbfb368329a05",
+      "codex_sha256": "8f6baaa3b1c91644bd7c600196b1aee781d5f525c7c345db8cdfbfb368329a05"
+    },
+    {
+      "source": "improve-codebase-architecture/SKILL.md",
+      "codex": "codex-improve-architecture/SKILL.md",
+      "sha256": "82a396aa010c7f44505ccd8c1d8072b62e18375a77a668173eb494138c215db9",
+      "codex_sha256": "77915b6deac6c750e4f1075936837caa73d4d0986813be9a3a17054b78c202a3"
+    },
+    {
+      "source": "improve-codebase-architecture/DEEPENING.md",
+      "codex": "codex-improve-architecture/references/DEEPENING.md",
+      "sha256": "9577485f4fc32c0267639a9151bb41c8af0f8f6086e4bf8b84d5b236e30604e9",
+      "codex_sha256": "9577485f4fc32c0267639a9151bb41c8af0f8f6086e4bf8b84d5b236e30604e9"
+    },
+    {
+      "source": "improve-codebase-architecture/INTERFACE-DESIGN.md",
+      "codex": "codex-improve-architecture/references/INTERFACE-DESIGN.md",
+      "sha256": "95b533e4b29b7a80d51dc1b903ebcd05ea2fe4c4c481754cc10734d102fe24a7",
+      "codex_sha256": "678c3e34f1339015053212b3316bf0b676c70aa251050a0613667d4e755fb35e"
+    },
+    {
+      "source": "improve-codebase-architecture/LANGUAGE.md",
+      "codex": "codex-improve-architecture/references/LANGUAGE.md",
+      "sha256": "6feca2140439c54a774749e8367f18350899ff69c777144ed2248cd4407949fa",
+      "codex_sha256": "6feca2140439c54a774749e8367f18350899ff69c777144ed2248cd4407949fa"
+    },
+    {
+      "source": "tdd/SKILL.md",
+      "codex": "codex-tdd/SKILL.md",
+      "sha256": "af059705061156fd4845ddbb736fe92b564118ac5f03551e09ef9e8f6d970638",
+      "codex_sha256": "c844f85dff2b673685302f2f515bdcd4cab482d8306a90afa36fb3857097e242"
+    },
+    {
+      "source": "tdd/deep-modules.md",
+      "codex": "codex-tdd/references/deep-modules.md",
+      "sha256": "f2123700bf953db1740625686c75bdd145efd486357c47c6818c869fee657a32",
+      "codex_sha256": "f2123700bf953db1740625686c75bdd145efd486357c47c6818c869fee657a32"
+    },
+    {
+      "source": "tdd/interface-design.md",
+      "codex": "codex-tdd/references/interface-design.md",
+      "sha256": "764c5ff0e3fa6b4ab7095eb65ccc7201e090baf19fa16051dfdb72c06d27417d",
+      "codex_sha256": "764c5ff0e3fa6b4ab7095eb65ccc7201e090baf19fa16051dfdb72c06d27417d"
+    },
+    {
+      "source": "tdd/mocking.md",
+      "codex": "codex-tdd/references/mocking.md",
+      "sha256": "3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef",
+      "codex_sha256": "3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef"
+    },
+    {
+      "source": "tdd/refactoring.md",
+      "codex": "codex-tdd/references/refactoring.md",
+      "sha256": "54fced22dd1911b7094c3fe7979b7c1a40d40be307482c4adf7dc0588f27d6cc",
+      "codex_sha256": "54fced22dd1911b7094c3fe7979b7c1a40d40be307482c4adf7dc0588f27d6cc"
+    },
+    {
+      "source": "tdd/tests.md",
+      "codex": "codex-tdd/references/tests.md",
+      "sha256": "e12182f5c4c6a844b7c6ab4b8d2623b642aaaae5460fe58ed087efd4f3d5fb8a",
+      "codex_sha256": "e12182f5c4c6a844b7c6ab4b8d2623b642aaaae5460fe58ed087efd4f3d5fb8a"
+    },
+    {
+      "source": "to-prd/SKILL.md",
+      "codex": "codex-to-prd/SKILL.md",
+      "sha256": "dd789d7e9a8e4bf3ab32fc8f8defe1f3552ab535d6ef26571002c035cdc09b33",
+      "codex_sha256": "19b814a26249c429d908322894095af9e6f4b43956125c1c5498e8e2c73701af"
+    },
+    {
+      "source": "brainstorming/SKILL.md",
+      "codex": "superpowers-brainstorming/SKILL.md",
+      "sha256": "4f80e2421750a82bfc3ae58166ca951a8f940a70dd7f978c29818cc2a22bedd0",
+      "codex_sha256": "5b82414d92840c8bdf9b323835754e372fee314cd187179a0191d771a19e51ae"
+    },
+    {
+      "source": "brainstorming/spec-document-reviewer-prompt.md",
+      "codex": "superpowers-brainstorming/spec-document-reviewer-prompt.md",
+      "sha256": "4c0e00bb89b85e56eeb059b789ce091319e6f0c64db63aa5387dd94681ded71b",
+      "codex_sha256": "b2eb1914c4ed5dfb2fcffa3fefebc553ea7acdce5c23ece11b12349154f5cf5c"
+    },
+    {
+      "source": "dispatching-parallel-agents/SKILL.md",
+      "codex": "superpowers-dispatching-parallel-agents/SKILL.md",
+      "sha256": "8d1ffddfce212c36027fc79cfd40be0895c873c3450b0653352f1d2a8a4c9f26",
+      "codex_sha256": "b3f3431cfa70f9932468aa947957e3f979245be5c3223d726490c6416b2b77a5"
+    },
+    {
+      "source": "receiving-code-review/SKILL.md",
+      "codex": "superpowers-receiving-code-review/SKILL.md",
+      "sha256": "4ca055bb66f52de06fb0a8b886d3f9205d7e246f28f9d120adcde8d54aa5d412",
+      "codex_sha256": "2cab0dafa835bbd5c4562f005bbee56a66c0263916862d53c27030db4acf4833"
+    },
+    {
+      "source": "verification-before-completion/SKILL.md",
+      "codex": "superpowers-verification-before-completion/SKILL.md",
+      "sha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3",
+      "codex_sha256": "9ea2d27b834b2ba208ff7c5409d28cf5d2f95675ea419261aa57b2dbdf51321c"
+    },
+    {
+      "source": "writing-plans/SKILL.md",
+      "codex": "superpowers-writing-plans/SKILL.md",
+      "sha256": "90f555ace43c363a177a10ea1968a12fccf17f0e3ddd2fa91cf031bd39da2b1d",
+      "codex_sha256": "6b1175e37f7a09150a385469026aac38c3eae716d7211e1c122b91773c4add99"
+    },
+    {
+      "source": "writing-plans/plan-document-reviewer-prompt.md",
+      "codex": "superpowers-writing-plans/plan-document-reviewer-prompt.md",
+      "sha256": "7fa1ccefa3e7cef4c586b33979c930b5db5240d7b5599ab37b27db732e96cd9b",
+      "codex_sha256": "c67faa11f5d1775ce8b811040a6ac10de02788716ad2bf1ff599f0f6c31bb531"
+    }
+  ]
+}

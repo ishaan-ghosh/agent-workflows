@@ -1,0 +1,62 @@
+[
+  [
+    1,
+    2,
+    "name: superpowers-writing-plans\n"
+  ],
+  [
+    15,
+    17,
+    "**Context:** If an isolated worktree is appropriate, follow the repository worktree policy and obtain any required approval. The upstream worktree skill is intentionally not enabled in this v1 setup.\n"
+  ],
+  [
+    61,
+    62,
+    "> **For Codex workers:** Astra remains the orchestrator. Route bounded mechanical tasks to Luna and complex implementation to Sol, with a parent review between tasks. Steps use checkbox (`- [ ]`) syntax for tracking.\n"
+  ],
+  [
+    78,
+    90,
+    ""
+  ],
+  [
+    163,
+    165,
+    ""
+  ],
+  [
+    169,
+    174,
+    "After saving the plan, offer execution choice:\n"
+  ],
+  [
+    175,
+    177,
+    "**\"Plan complete and saved to `docs/superpowers/plans/<filename>.md`. Two execution options:**\n"
+  ],
+  [
+    178,
+    179,
+    "**1. Routed subagents (recommended)** - Dispatch Luna for bounded mechanical tasks and Sol for complex tasks, reviewing between tasks\n"
+  ],
+  [
+    180,
+    182,
+    "**2. Inline execution** - Execute tasks in this Astra session with explicit checkpoints\n"
+  ],
+  [
+    183,
+    184,
+    "**Which approach?\"**\n"
+  ],
+  [
+    185,
+    186,
+    "**If routed subagents are chosen:**\n- Give each worker one bounded task and the minimum sufficient context.\n- Use Luna or Sol according to complexity, then verify the result in the parent.\n"
+  ],
+  [
+    187,
+    197,
+    "**If inline execution is chosen:**\n- Keep the plan checklist in the parent session and validate each checkpoint before continuing.\n"
+  ]
+]

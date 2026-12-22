@@ -1,0 +1,11 @@
+{
+  "models": {
+    "claude": {"light":"haiku","standard":"sonnet","deep":"opus"},
+    "codex": {"light":"gpt-6-luna","standard":"gpt-6.2-sol","deep":"gpt-6.3-astra"}
+  },
+  "profiles": {
+    "economy": {"parent":"standard","planning":"standard","collection":"light","research":"standard","worker":"standard","complex":"standard","review":"standard","gate":"deep"},
+    "balanced": {"parent":"deep","planning":"deep","collection":"light","research":"standard","worker":"standard","complex":"deep","review":"standard","gate":"deep"},
+    "thorough": {"parent":"deep","planning":"deep","collection":"light","research":"deep","worker":"deep","complex":"deep","review":"deep","gate":"deep"}
+  }
+}

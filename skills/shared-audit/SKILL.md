@@ -1,0 +1,16 @@
+---
+name: shared-audit
+description: Start, record or finalize an explicitly requested shared audit in a trusted worktree. Use for new runs on the shared engine or a named run already using it.
+---
+
+Resolve this skill directory's real path. The agent-workflows checkout is two levels above it. Use its audit/cli.mjs as CLI below. Run from the selected worktree with Node 22+. Follow that repository's review and authorization rules. Keep existing audits on the engine that started them.
+
+In Claude Code pass an explicit model on each launch and never fork. Use Sonnet for the primary and blind peer, Opus for final review, adversarial critique and focused verification, and Sonnet for any separately approved fixes. With the Codex profile installed, use reviewer for first reviews, audit_verifier for the adversarial critique and fresh focused verifications, and final_reviewer for the independent final review. Record actual model identities.
+
+1. Read the applicable project instructions and profile. Run `node CLI doctor PROFILE`. Check the root, layout, ignore source and engine identity. Stop on mismatches. The launcher uses the tracked wrapper in repositories that provide it. Do not bypass a rejection by running the core directly.
+2. For a new authorized audit run `node CLI start ID --profile commit --target "review unit"`. For pr add explicit `--base BASE --head HEAD`. Use platform only for a supported, explicitly scoped review. Use the returned directory and keep one parent orchestrator.
+3. Freeze the implemented candidate. Dispatch fresh read-only primary and blind peer sessions. Give the peer only its generated prompt and independent access to the frozen target. Save the initial reports and record primary, then peer. For every stage use `node CLI record ID --stage STAGE --tool TOOL --model MODEL --session-id SESSION --dispatch-id DISPATCH` with actual identities. Never synthesize reviewer runs.
+4. **Adversarial review is a mandatory critique of the initial review.** After both reports are recorded, dispatch a fresh reviewer with `critique-prompt.md`, `primary-initial.md`, `peer-review.md` and access to the frozen evidence. Challenge each claim, reproduction, shared assumption, severity and omission. Challenge clean conclusions too. Require a verdict with reasons for each report and each finding. Save `critique.md` in the generated format and record `--stage critique`. Another independent code review cannot satisfy this step.
+5. Then dispatch a fresh independent final code review with only the final-diff prompt and frozen target. Record `--stage final-diff`. Compare its findings against the earlier reports and critique before synthesis.
+6. Require two independent inspections of the target evidence per finding. Agreement alone never counts. Use fresh focused verification for single-source, disputed or newly discovered claims. Record with stage verification and additional `--reviewer-key`, `--prompt`, `--artifact` and `--scope` arguments. Read audit/core/FINDINGS-SCHEMA.md and audit/core/AUDIT-METADATA.md in the checkout.
+7. Preserve human dispositions. Complete findings.json and receipt.md, then `node CLI finalize ID --status STATUS` with passed, passed_with_deferred or blocked. Changed targets require a fresh run. No stage authorizes fixes, publication, live actions or access to secrets.
