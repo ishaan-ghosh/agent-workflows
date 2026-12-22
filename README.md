@@ -62,3 +62,11 @@ The plan reports destinations and launcher selection. Installation prepares the 
 ## Release checks
 
 Run `node --test` and `python3 -B -m unittest -q` from the checkout. Set `CHECK_LOCAL_PINS=1` when the sibling setup repositories and both CLIs are available. The [catalog](catalog/README.md) lists additional integration checks. Historical benchmarks, private project pins and held-out probes stay local. The published tests use synthetic inputs and public setup revisions.
+
+## License
+
+The original code and documentation in this repository are available under
+the [MIT License](LICENSE). Third-party materials retain their own licenses.
+See the [Claude Code notices](catalog/claude-code-setup-notices.md),
+[Codex notices](catalog/codex-setup-notices.md) and
+[Superpowers license](catalog/superpowers-LICENSE).
