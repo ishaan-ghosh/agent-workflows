@@ -317,6 +317,28 @@ class PortableTests(unittest.TestCase):
         for name,sha in released_commands().items():
             self.assertIn(sha,known[name],'Run candidate_lock.py --write')
 
+    def test_old_python_is_named(self):
+        # Apple's python3 is 3.9. Importing the rest of the installer needs 3.11.
+        script='import runpy,sys; sys.version_info=(3,9,6); exe=sys.argv[1]; sys.argv=[exe,"plan","both"]; runpy.run_path(exe,run_name="__main__")'
+        proc=subprocess.run([sys.executable,'-B','-c',script,self.exe],env=self.env,cwd=self.root,text=True,capture_output=True)
+        self.assertEqual(proc.returncode,1)
+        self.assertIn('Python 3.11 or newer, and this is 3.9.6',proc.stderr)
+        self.assertIn('brew install python',proc.stderr)
+        self.assertNotIn('Traceback',proc.stderr)
+        self.assertEqual(list(self.home.iterdir()),[])
+
+    def test_old_python3_on_path_is_reported_for_handoff(self):
+        # /handoff runs python3 later, whichever Python runs the installer.
+        fake=self.root/'bin/python3'
+        fake.parent.mkdir()
+        fake.write_text('#!/bin/sh\nexit 1\n')
+        fake.chmod(0o755)
+        self.assertNotIn('needs python3',self.invoke('plan','claude'))
+        self.env['PATH']=f'{fake.parent}:{self.env["PATH"]}'
+        for client in ('claude','codex'):
+            self.assertIn('/handoff needs python3',self.invoke('plan',client))
+        self.assertNotIn('needs python3',self.invoke('plan','shared'))
+
     def test_unsuitable_node_is_not_blamed_on_the_users_files(self):
         old=self.root/'old.cjs'
         old.write_text('delete globalThis.structuredClone\n')
@@ -341,6 +363,9 @@ class PortableTests(unittest.TestCase):
         self.assertIn(str(lock),self.invoke('plan','codex'))
         self.invoke('install','codex',fail=True)
         self.assertEqual([p.name for p in self.home.iterdir()],['.codex'])
+        (lock.parent/'state.json').write_text(json.dumps(dict(releaseManifestSha256='x',resources=[dict(targetRoot='local_bin',target='codex')])))
+        proc=subprocess.run([sys.executable,'-I','-B',self.exe,'repair-launcher','codex'],env=self.env,cwd=self.root,text=True,capture_output=True)
+        self.assertIn(str(lock),proc.stderr)
 
     def test_outdated_codex_install_is_checked_before_an_update(self):
         codex=self.home/'.codex'
@@ -425,6 +450,49 @@ class PortableTests(unittest.TestCase):
         after=json.loads(settings.read_text())
         self.assertNotIn('statusLine',after)
         self.assertFalse(after['enabledPlugins']['dev-setup@workflow-preview'])
+
+    @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
+    def test_unfinished_version_can_be_installed_after_another_one(self):
+        import portable
+        from portable_build import package
+        newer,older=self.exe,self.root/'older.pyz'
+        shutil.copyfile(package('economy'),older)
+        local=self.home/'.local/share/agent-workflows/.local'
+        for phase in ('installing','rolling-back'):
+            with self.subTest(phase=phase):
+                self.exe=newer
+                self.invoke('install','claude')
+                with zipfile.ZipFile(newer) as archive:
+                    sha=json.loads(archive.read('plan.json'))['lock']['claude']
+                self.invoke('rollback','claude')
+                self.exe=older
+                self.invoke('install','claude')
+                # The newer version's first attempt had stopped before it was registered.
+                state=local/f'claude-{sha}.json'
+                record=json.loads(state.read_text())
+                portable.save_record(state,sha,record,{**record,'registering':True},phase)
+                self.exe=newer
+                self.invoke('install','claude')
+                self.invoke('doctor','claude')
+                self.invoke('rollback','claude')
+                self.assertNotIn('statusLine',json.loads((self.home/'.claude/settings.json').read_text()))
+
+    @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
+    def test_edited_wrapper_during_an_unfinished_switch_is_explained(self):
+        import portable
+        settings=self.home/'.claude/settings.json'
+        settings.parent.mkdir()
+        settings.write_text(json.dumps(dict(statusLine=dict(type='command',command='echo mine'))))
+        self.invoke('install','claude')
+        state=next((self.home/'.local/share/agent-workflows/.local').glob('claude-*.json'))
+        record=json.loads(state.read_text())
+        portable.save_record(state,state.stem.removeprefix('claude-'),record,record,'rolling-back')
+        data=json.loads(settings.read_text())
+        data['statusLine']['command']+=' '
+        settings.write_text(json.dumps(data))
+        for action in ('rollback','install'):
+            proc=subprocess.run([sys.executable,'-I','-B',self.exe,action,'claude'],env=self.env,cwd=self.root,text=True,capture_output=True)
+            self.assertIn('replace the whole status line with your own',proc.stderr)
 
     @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
     def test_status_line_changed_during_an_unfinished_switch(self):
@@ -602,7 +670,7 @@ for _ in range(300):
         launcher=self.home/'.local/bin/codex'
         launcher.parent.mkdir(parents=True)
         launcher.symlink_to('standalone')
-        self.invoke('install','both')
+        self.assertNotIn('[dry-run]',self.invoke('install','both'))
         self.invoke('doctor','both')
         self.invoke('install','both')
         self.assertEqual(os.readlink(launcher),'standalone')
