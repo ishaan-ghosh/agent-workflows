@@ -363,12 +363,12 @@ class PortableTests(unittest.TestCase):
 
     def test_unsupported_system_is_explained(self):
         import portable
-        result=subprocess.CompletedProcess([],0,json.dumps([dict(message='unsupported v1 platform: linux-x64')]),'')
+        result=subprocess.CompletedProcess([],0,json.dumps([dict(message='unsupported v1 platform: linux-arm64')]),'')
         with patch.object(portable,'codex_setup',lambda *a:contextlib.nullcontext((self.root,{},self.root))), \
                 patch('subprocess.run',return_value=result):
             problems=portable.codex_problems(self.home,{},False)
         self.assertEqual(len(problems),1)
-        self.assertIn('Ubuntu 24.04',problems[0])
+        self.assertIn('x64 Linux',problems[0])
         self.assertIn('install claude',problems[0])
 
     def test_leftover_codex_lock_stops_before_the_download(self):
