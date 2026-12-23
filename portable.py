@@ -139,8 +139,12 @@ def main():
 def check_python(used):
     """The /handoff command runs python3 later, whichever Python runs this file."""
     python=shutil.which('python3')
-    if used and (not python or subprocess.run([python,'-I','-c','import sys; sys.exit(sys.version_info<(3,11))'],
-                                              capture_output=True).returncode):
+    try:
+        suitable=python and not subprocess.run([python,'-I','-c','import sys; sys.exit(sys.version_info<(3,11))'],
+                                               capture_output=True).returncode
+    except OSError:
+        suitable=False
+    if used and not suitable:
         print('/handoff needs python3 to be version 3.11 or newer. The python3 on your PATH is older or missing. '
               'On a Mac, run "brew install python" and open a new terminal.',flush=True)
 

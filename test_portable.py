@@ -337,6 +337,10 @@ class PortableTests(unittest.TestCase):
         self.env['PATH']=f'{fake.parent}:{self.env["PATH"]}'
         for client in ('claude','codex'):
             self.assertIn('/handoff needs python3',self.invoke('plan',client))
+        # One that cannot start at all, such as a leftover script with a missing interpreter.
+        for text in ('#!/nowhere/python\n',''):
+            fake.write_text(text)
+            self.assertIn('/handoff needs python3',self.invoke('plan','claude'))
         self.assertNotIn('needs python3',self.invoke('plan','shared'))
 
     def test_unsuitable_node_is_not_blamed_on_the_users_files(self):
