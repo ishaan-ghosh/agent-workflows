@@ -166,8 +166,18 @@ def codex_setup(home,files):
         yield repo,env,data
 
 
+def codex_lock_problem(home):
+    lock=codex_root(home)/'.codex-setup/lifecycle.lock'
+    if os.path.lexists(lock):
+        return (f'Another Codex setup is running, or an earlier one was killed. If none is running, remove {lock} '
+                'and run the same command again.')
+
+
 def codex_problems(home,files,migrate):
     """Explain what would stop an install or update before downloading anything."""
+    locked=codex_lock_problem(home)
+    if locked:
+        return [locked]
     with codex_setup(home,files) as (repo,env,data):
         node=data/'toolchains/current/node/bin/node'
         node=node if node.is_file() else shutil.which('node')
@@ -215,8 +225,13 @@ def codex_already_undone(home,installed,outdated,release,files,version):
     if outdated:
         name=HANDOFF['codex'][0]
         row=handoff_record(release.parents[1]).get(name)
-        undone=[read(path).get('version') for path in (codex_root(home)/'.codex-setup').glob('state.rolled-back-*.json')]
-        require(version in undone and (not row or row['ours'][-1]==digest(commands(home,release,files)[home/name])),
+        setup=codex_root(home)/'.codex-setup'
+        def led_here(state):
+            """Rolling back this version is what made the current one active again."""
+            undone=optional(setup/'backups'/state['lastTransaction']/'transaction.json')
+            return (undone.get('previousState') or {}).get('lastTransaction')==codex_state(home)['lastTransaction']
+        past=[read(path) for path in setup.glob('state.rolled-back-*.json')]
+        require(any(state['version']==version and led_here(state) for state in past) and (not row or row['ours'][-1]==digest(commands(home,release,files)[home/name])),
                 'A different version of the Codex setup is installed. Use the file that installed it')
         return True
     return False
@@ -560,8 +575,9 @@ def _manage_claude(action,home,release,plugin,sha,writer):
         if not prior:
             record.pop('switchFrom',None)
         edited='context.mjs" sample' in str((status or {}).get('command'))
-        if action=='rollback' and not resume and not edited:
-            # The user has since replaced or removed the whole status line. Keep their choice.
+        if (action=='rollback' or resume) and not edited:
+            # The wrapper is not in place, or the user has since replaced or removed
+            # the whole status line. Continue from what is there now.
             record['generated']=status is None
             record['wrapperHash']=checksum(status_line(release,status if status is not None else SILENT_STATUS))
             resume=True
@@ -673,13 +689,15 @@ def manage_codex(action,home,files,installed,migrate,outdated=False):
             if not os.path.lexists(current) or not os.readlink(current).endswith(name):
                 run(repo/'bin/bootstrap')
         if action=='install' and outdated:
-            # A failed update puts the previous toolchain back. A dry run would not.
+            # An update that fails after taking its lock puts the previous toolchain back. A dry run would not.
             change(setup,'update')
         elif action=='install' and not installed:
             flags=['--migrate-managed-config'] if migrate else []
             run(setup,'install','--dry-run',*flags)
             change(setup,'install',*flags)
         if action=='rollback':
+            locked=codex_lock_problem(home)
+            require(not locked,locked)
             run(setup,'rollback','--dry-run')
             change(setup,'rollback')
         else:

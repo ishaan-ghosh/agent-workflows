@@ -25,6 +25,10 @@ async function check(){
     throw Error('No matching managed launcher')
   const destination=lifecycle.resourcePath(resource)
   const live=await lifecycle.inspectFileLeaf(destination,'launcher')
+  if(stableJson(live.snapshot)===stableJson({type:'file',sha256:launcher.sha256,mode:launcher.mode})) {
+    console.log('The managed launcher is already in place. Run doctor to check the rest.')
+    return
+  }
   if(live.snapshot.type!=='missing' &&
      (!resource.displacedSymlink || stableJson(live.snapshot)!==stableJson(resource.displacedSymlink)))
     throw Error(`${destination} is not the managed launcher or the link it replaced. Remove it if you do not need it, then try again.`)

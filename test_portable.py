@@ -242,11 +242,18 @@ class PortableTests(unittest.TestCase):
         undone=lambda installed,outdated,release=release: portable.codex_already_undone(self.home,installed,outdated,release,files,'v2')
         setup=self.home/'.codex/.codex-setup'
         setup.mkdir(parents=True)
-        (setup/'state.rolled-back-1.json').write_text(json.dumps(dict(version='v1')))
+        def rolled_back(version,transaction,previous):
+            (setup/f'state.rolled-back-{transaction}.json').write_text(json.dumps(dict(version=version,lastTransaction=transaction)))
+            path=setup/'backups'/transaction/'transaction.json'
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(dict(previousState=dict(lastTransaction=previous))))
+        (setup/'state.json').write_text(json.dumps(dict(lastTransaction='active')))
+        rolled_back('v1','t1','active')
+        rolled_back('v2','t2','older')
         # Versions that differ only in Codex files share their /handoff command.
         with patch.dict(os.environ,CODEX_HOME=str(self.home/'.codex')), self.assertRaisesRegex(ValueError,'different version'):
             undone(True,True)
-        (setup/'state.rolled-back-2.json').write_text(json.dumps(dict(version='v2')))
+        rolled_back('v2','t3','active')
         self.enterContext(patch.dict(os.environ,CODEX_HOME=str(self.home/'.codex')))
         self.assertTrue(undone(True,True))
         with self.assertRaisesRegex(ValueError,'different version'):
@@ -327,6 +334,13 @@ class PortableTests(unittest.TestCase):
         proc.wait(10)
         proc.stdout.close()
         self.assertEqual((self.root/'done').read_text(),'done\n')
+
+    def test_leftover_codex_lock_stops_before_the_download(self):
+        lock=self.home/'.codex/.codex-setup/lifecycle.lock'
+        lock.mkdir(parents=True)
+        self.assertIn(str(lock),self.invoke('plan','codex'))
+        self.invoke('install','codex',fail=True)
+        self.assertEqual([p.name for p in self.home.iterdir()],['.codex'])
 
     def test_outdated_codex_install_is_checked_before_an_update(self):
         codex=self.home/'.codex'
@@ -411,6 +425,44 @@ class PortableTests(unittest.TestCase):
         after=json.loads(settings.read_text())
         self.assertNotIn('statusLine',after)
         self.assertFalse(after['enabledPlugins']['dev-setup@workflow-preview'])
+
+    @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
+    def test_status_line_changed_during_an_unfinished_switch(self):
+        import portable
+        settings=self.home/'.claude/settings.json'
+        settings.parent.mkdir()
+        local=self.home/'.local/share/agent-workflows/.local'
+        def choose(command):
+            data=json.loads(settings.read_text()) if settings.exists() else {}
+            settings.write_text(json.dumps({**data,'statusLine':dict(type='command',command=command)}))
+        choose('echo first')
+        for phase in ('installing','rolling-back'):
+            for action in ('install','rollback'):
+                with self.subTest(phase=phase,action=action):
+                    self.invoke('install','claude')
+                    state=next(local.glob('claude-*.json'))
+                    record=json.loads(state.read_text())
+                    portable.save_record(state,state.stem.removeprefix('claude-'),record,record,phase)
+                    choose(f'echo {phase} {action}')
+                    self.invoke(action,'claude')
+                    if action=='install':
+                        self.invoke('doctor','claude')
+                        self.invoke('rollback','claude')
+                    self.assertEqual(json.loads(settings.read_text())['statusLine']['command'],f'echo {phase} {action}')
+
+    @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
+    def test_status_line_field_dropped_by_claude(self):
+        # The Claude CLI removes status line fields it does not know when it saves settings.
+        settings=self.home/'.claude/settings.json'
+        settings.parent.mkdir()
+        settings.write_text(json.dumps(dict(statusLine=dict(type='command',command='echo mine',description='d'))))
+        first=subprocess.run([sys.executable,'-I','-B',self.exe,'install','claude'],env=self.env,cwd=self.root,text=True,capture_output=True)
+        if first.returncode:
+            self.assertIn('Run the same command again',first.stderr)
+            self.invoke('install','claude')
+        self.invoke('doctor','claude')
+        self.invoke('rollback','claude')
+        self.assertEqual(json.loads(settings.read_text())['statusLine']['command'],'echo mine')
 
     def test_newer_file_updates_codex_in_place(self):
         self.toolchain()
@@ -602,6 +654,8 @@ for _ in range(300):
         self.invoke('install','codex')
         launcher=self.home/'.local/bin/codex'
         expected=launcher.read_bytes()
+        for action in ('check-launcher','repair-launcher'):
+            self.assertIn('already in place',self.invoke(action,'codex'))
         launcher.unlink()
         launcher.symlink_to('standalone')
         self.exe=newer
