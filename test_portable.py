@@ -361,6 +361,22 @@ class PortableTests(unittest.TestCase):
         proc.stdout.close()
         self.assertEqual((self.root/'done').read_text(),'done\n')
 
+    def test_unfinished_claude_command_is_explained(self):
+        # npm 12 skips install scripts by default, which leaves a text file in place of the program.
+        fake=self.root/'bin/claude'
+        fake.parent.mkdir()
+        fake.write_text('echo "Error: claude native binary not installed." >&2\n')
+        fake.chmod(0o755)
+        self.env['PATH']=f'{fake.parent}:{self.env["PATH"]}'
+        proc=subprocess.run([sys.executable,'-I','-B',self.exe,'install','claude'],env=self.env,cwd=self.root,text=True,capture_output=True)
+        self.assertEqual(proc.returncode,1)
+        self.assertIn('is not a working program',proc.stderr)
+        self.assertIn(str(fake),proc.stderr)
+        fake.unlink()
+        if shutil.which('claude'):
+            self.invoke('install','claude')
+            self.invoke('rollback','claude')
+
     def test_unsupported_system_is_explained(self):
         import portable
         result=subprocess.CompletedProcess([],0,json.dumps([dict(message='unsupported v1 platform: linux-arm64')]),'')

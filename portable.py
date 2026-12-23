@@ -9,6 +9,7 @@ if sys.version_info<(3,11):
 
 import argparse
 from contextlib import contextmanager, nullcontext
+import errno
 import fcntl
 import json
 import os
@@ -744,4 +745,6 @@ if __name__=='__main__':
     try:
         main()
     except (OSError,ValueError,KeyError,subprocess.SubprocessError,zipfile.BadZipFile) as error:
+        if isinstance(error,OSError) and error.errno==errno.ENOEXEC:
+            error=f'{error.filename} is not a working program. Run it in a terminal to see why, then try again'
         sys.exit(f'Setup stopped: {error}')

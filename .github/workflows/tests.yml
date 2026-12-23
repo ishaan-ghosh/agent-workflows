@@ -94,10 +94,13 @@ jobs:
             packages: dnf install -y git python3 curl tar xz findutils nodejs npm
           - image: archlinux:latest
             packages: pacman -Syu --noconfirm git python curl tar xz nodejs npm
+            # npm 12 skips install scripts unless they are allowed.
+            npm_flags: --allow-scripts=@anthropic-ai/claude-code
     steps:
       - run: ${{ matrix.packages }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: npm install --global @anthropic-ai/claude-code
+      - run: npm install --global ${{ matrix.npm_flags }} @anthropic-ai/claude-code
+      - run: claude --version
       - name: Install, check and roll back as a user would
         run: |
           git config --global --add safe.directory "$PWD"
