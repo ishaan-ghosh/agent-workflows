@@ -48,6 +48,7 @@ class HandoffCommand(unittest.TestCase):
         for path in paths:
             self.assertEqual(path.stat().st_mode & 0o777,0o600)
 
+    @unittest.skipUnless(hasattr(os,'O_PATH') or hasattr(os,'O_SEARCH'),'opening an unreadable directory needs O_PATH or O_SEARCH')
     def test_install_and_upgrade_only_require_search_on_ancestors(self):
         parent=self.gemini.parent
         parent.mkdir(parents=True)

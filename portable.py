@@ -223,6 +223,9 @@ def codex_problems(home,files,migrate):
                   +', '.join(row['settings']))
         elif row.get('managed') and 'conflicts with' not in message:
             text=f'{path} changed since it was installed. Restore the original, then run install again. ({message})'
+        elif message.startswith('unsupported v1 platform'):
+            text=('The Codex side supports Apple Silicon Macs, and Ubuntu 24.04 or Arch Linux on x64. This system is '
+                  'neither. You can still set up Claude Code with "install claude".')
         elif message.startswith('unmanaged file blocks install'):
             text=f'{path} already exists. Move it aside, then run install again.'
         elif path and not remaining:

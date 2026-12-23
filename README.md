@@ -4,7 +4,7 @@ One setup for Claude Code and Codex: the same engineering skills, shared audit, 
 
 ## Install
 
-You need Git and Python 3.11+ as `python3`. On a Mac, run `brew install python` first, because Apple's `python3` is 3.9. Claude Code also needs its CLI and Node on PATH. Codex supports x64 Linux and Apple Silicon macOS, and downloads its own CLI, Node and Chromium.
+You need Git and Python 3.11+ as `python3`. On a Mac, run `brew install python` first, because Apple's `python3` is 3.9. Claude Code also needs its CLI and Node on PATH. Codex supports Apple Silicon macOS, and Ubuntu 24.04 and Arch Linux on x64, and downloads its own CLI, Node and Chromium.
 
 Download `setup.pyz` and `setup.pyz.sha256` from the [latest release](https://github.com/ishaan-ghosh/agent-workflows/releases/latest) into the same directory. Check the file, preview the changes, then install:
 
