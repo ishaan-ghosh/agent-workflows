@@ -30,7 +30,7 @@ class VendoredBuild(unittest.TestCase):
         (self.checkout/'.gitignore').write_text('.local/\n')
         (self.checkout/'catalog').mkdir()
         for name in ('portable.py','shared_runtime.py','bundle.py','routing.py','adapters.py',
-                     'claude_switch.py','repair_launcher.mjs','catalog/candidates.json','catalog/full.json'):
+                     'claude_switch.py','repair_launcher.mjs','check_install.mjs','catalog/candidates.json','catalog/full.json'):
             shutil.copyfile(ROOT/name,self.checkout/name)
         shutil.copyfile(ROOT/'install_handoff.py',self.checkout/'install_handoff.py')
         shutil.copyfile(ROOT/'catalog/handoff-commands.json',self.checkout/'catalog/handoff-commands.json')

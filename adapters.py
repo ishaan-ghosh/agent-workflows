@@ -137,6 +137,11 @@ def upgrade(release, repo):
             data = data.replace('model = "gpt-6-astra"', f'model = "{routes["parent"]}"')
             if name=='profiles/review.config.toml':
                 data = f'model = "{routes["gate"]}"\n'+data
+            require(f'model = "{routes["gate" if name.startswith("profiles") else "parent"]}"' in data
+                    and 'gpt-5.6' not in data,f'Model replacement no longer matches {name}. Update adapters.py')
+        if name=='AGENTS.md':
+            require('Use `shared-audit` for new audits' in data and 'Choose workers, reviewers and verifiers by role' in data,
+                    'Text replacement no longer matches AGENTS.md. Update adapters.py')
         path.write_text(data)
         entries[source]['sha256'] = digest(path.read_bytes())
     # Preserve the legacy engine's schema. Only replace example lines from
@@ -147,6 +152,8 @@ def upgrade(release, repo):
         original=checked(path).splitlines(keepends=True)
         examples=checked(release/'audit/core'/(name.upper()+'.md')).splitlines(keepends=True)
         for number in lines:
+            require(original[number-1].split(b':')[0]==examples[number-1].split(b':')[0],
+                    f'Example line {number} moved in {name}. Update the line numbers in adapters.py')
             original[number-1]=examples[number-1]
         path.write_bytes(b''.join(original))
         entries[source]['sha256']=digest(checked(path))

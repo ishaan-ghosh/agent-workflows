@@ -30,7 +30,8 @@ def package(profile):
         for p in (stage/'claude').rglob('*'):
             if p.is_file():
                 data[str(p.relative_to(stage))]=checked(p)
-    data['repair_launcher.mjs']=checked(ROOT/'repair_launcher.mjs')
+    for name in ('repair_launcher.mjs','check_install.mjs'):
+        data[name]=checked(ROOT/name)
     data['notices/codex.md']=codex_file('THIRD_PARTY_NOTICES.md')
     require(data['notices/codex.md']==data['shared/catalog/codex-setup-notices.md'],
             'Codex notices differ from the reviewed catalog')

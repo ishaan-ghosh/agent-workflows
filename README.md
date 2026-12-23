@@ -32,10 +32,10 @@ An update stops without changing anything if a file it manages was edited. If it
 
 ### If you already use Codex
 
-`plan` lists anything in your Codex home that blocks the install. Nothing is changed or downloaded until these are resolved:
+With Node on PATH, `plan` lists what blocks the install, using the installer's own checks. Nothing is changed or downloaded until these are resolved. Without Node, the same checks run after the download.
 
 - **An existing `AGENTS.md`, agent or skill with the same name:** move it aside, for example `mv ~/.codex/AGENTS.md ~/.codex/AGENTS.personal.md`. The setup manages its own copy, so keep personal rules in your projects' `AGENTS.md` files.
-- **Different values in `config.toml`:** change them, or run `python3 -I setup.pyz install codex --migrate-managed-config` to save your values and replace them.
+- **Different values in `config.toml`:** change them, or run `python3 -I setup.pyz install codex --migrate-managed-config` to save your values and replace them. The flag covers simple settings. `plan` names any others, such as an existing Playwright server, for you to change by hand.
 
 You can install `claude` on its own in the meantime.
 
@@ -115,7 +115,7 @@ The plan reports destinations and launcher selection. Installation prepares the 
 
 Everything the build reads is in this repository. `catalog` holds the shared skills and roles, `vendor/claude-code-setup` the Claude hooks, agents and policy, and `vendor/codex-setup` the Codex installer, configuration and pinned toolchain. Edit them here. The old repositories are kept for their history.
 
-1. Make the change. Shared skills live in `catalog/source`. If a file also has an entry in `catalog/overlays`, check its Codex version, because overlays replace fixed line numbers. The Claude agents, hooks and policy ship from `vendor/claude-code-setup`, and the Codex roles from `catalog/roles/codex`.
+1. Make the change. Shared skills live in `catalog/source`. If a file also has an entry in `catalog/overlays`, check its Codex version, because overlays replace fixed line numbers. The Claude agents, hooks and policy ship from `vendor/claude-code-setup`, and the Codex roles from `catalog/roles/codex`. `claude_integration.py`, `adapters.py` and `routing.py` adjust some of this text during the build, including the whole critique section of the Claude `adversarial-reviewer`, so check them if an edit does not appear.
 2. Run `python3 -B candidate_lock.py --write` and review `git diff`. The locks cover the skills, roles, hooks, configuration and pinned toolchain, and a build stops if any of them differs. They do not cover the installer's own Python code or the `/handoff` files.
 3. Run `node --test` and `python3 -B -m unittest -q`. With a local Codex toolchain, `TEST_COPY_TOOLCHAIN=1` adds two full install and rollback tests.
 4. Run `python3 -B portable_build.py --profile balanced`. It writes one installer under ignored `.local/installers/`. Copy it to `setup.pyz`, run `sha256sum setup.pyz > setup.pyz.sha256` and attach both to a GitHub release.

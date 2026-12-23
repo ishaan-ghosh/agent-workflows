@@ -46,6 +46,13 @@ class PortableTests(unittest.TestCase):
         self.assertEqual(os.readlink(launcher),'standalone')
         self.assertFalse((self.home/'.local/share').exists())
 
+    def test_nothing_installed_is_explained(self):
+        for action in ('doctor','rollback'):
+            proc=subprocess.run([sys.executable,'-I','-B',self.exe,action,'both'],env=self.env,text=True,capture_output=True)
+            self.assertEqual(proc.returncode,1)
+            self.assertIn('not installed for this user',proc.stderr)
+        self.assertEqual(list(self.home.iterdir()),[])
+
     def test_shared_init_retry(self):
         self.env["PATH"] = str(self.root)
         self.invoke("install","shared",fail=True)
@@ -195,8 +202,8 @@ class PortableTests(unittest.TestCase):
         (codex/'AGENTS.md').write_text('mine')
         (codex/'config.toml').write_text('model="mine"\napproval_policy="on-request"\n[agents]\nenabled=false\n')
         output=self.invoke('plan','codex')
-        self.assertIn('AGENTS.md',output)
-        self.assertIn('agents.enabled, model',output)
+        self.assertIn('AGENTS.md already exists',output)
+        self.assertIn('model, agents.enabled',output)
         self.assertNotIn('approval_policy',output)
         self.assertIn('--migrate-managed-config',output)
         for client in ('codex','both'):
@@ -204,31 +211,108 @@ class PortableTests(unittest.TestCase):
             self.assertEqual({p.name for p in self.home.iterdir()},{'.codex'})
         (codex/'AGENTS.md').unlink()
         (codex/'config.toml').unlink()
-        self.assertNotIn('AGENTS.md',self.invoke('plan','codex'))
+        self.assertNotIn('Before installing',self.invoke('plan','codex'))
+
+    def test_codex_conflicts_the_flag_cannot_replace(self):
+        codex=self.home/'.codex'
+        codex.mkdir()
+        config=codex/'config.toml'
+        for text,expected in [('model="mine"\n[mcp_servers.playwright]\ncommand="npx"\n','mcp_servers.playwright.command. Change this'),
+                              ('notes = [\n  1,\n]\n','config.toml'),('broken = = 1\n','config.toml')]:
+            with self.subTest(text=text):
+                config.write_text(text)
+                self.assertIn(expected,self.invoke('plan','codex'))
+                self.invoke('install','codex','--migrate-managed-config',fail=True)
+                self.assertEqual({p.name for p in self.home.iterdir()},{'.codex'})
+        config.unlink()
+        (codex/'hooks.json').write_text(json.dumps(dict(hooks=dict(UserPromptSubmit=[]))))
+        self.assertIn('hooks.json',self.invoke('plan','codex'))
+        (codex/'hooks.json').unlink()
+        (self.home/'real.toml').write_text('')
+        config.symlink_to(self.home/'real.toml')
+        self.assertIn('symbolic link',self.invoke('plan','codex'))
+
+    def test_rollback_with_the_wrong_file_or_directory_stops(self):
+        import portable
+        from bundle import digest
+        self.handoff('install','codex')
+        release=self.home/'.local/share/agent-workflows/.local/releases'/('a'*64)
+        files={p:(ROOT/'skills/handoff'/p).read_bytes() for p in ('SKILL.md','scripts/pause.py','agents/openai.yaml')}
+        undone=lambda installed,outdated,release=release: portable.codex_already_undone(self.home,installed,outdated,release,files)
+        self.assertTrue(undone(True,True))
+        with self.assertRaisesRegex(ValueError,'different version'):
+            undone(True,True,release.with_name('b'*64))
+        self.assertTrue(undone(False,False))
+        helper=self.home/'.local/bin/codex-read-policy'
+        helper.parent.mkdir(parents=True)
+        helper.write_text('')
+        with self.assertRaisesRegex(ValueError,'CODEX_HOME'):
+            undone(False,False)
+        local=release.parents[1]
+        (local/'claude-x.json').write_text(json.dumps(dict(phase='inactive')))
+        self.assertTrue(portable.claude_already_undone(self.home,local,'x'))
+        (self.home/'.claude').mkdir()
+        (self.home/'.claude/settings.json').write_text(json.dumps(dict(enabledPlugins={'dev-setup@workflow-preview':True})))
+        with self.assertRaisesRegex(ValueError,'different version'):
+            portable.claude_already_undone(self.home,local,'x')
+
+    def test_shared_writer_is_restored_and_accepted_across_releases(self):
+        from bundle import digest
+        writer=self.home/'.agents/skills/handoff/scripts/pause.py'
+        old={writer:b'old writer',self.home/'.claude/skills/handoff/SKILL.md':b'old handoff/scripts/pause.py',
+             self.home/'.agents/skills/handoff/SKILL.md':b'old handoff/scripts/pause.py too'}
+        for path,data in old.items():
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(data)
+        known={p.relative_to(self.home).as_posix():[digest(d)] for p,d in old.items()}
+        self.handoff('install','codex','claude',known=known)
+        # Claude moves to another release, which also moves the shared writer.
+        self.handoff('install','claude',known=known,release='b'*64)
+        self.assertIn('ready',self.handoff('doctor','codex'))
+        self.handoff('rollback','codex',known=known)
+        self.handoff('rollback','claude',known=known,release='b'*64)
+        self.assertEqual({p:p.read_bytes() for p in old},old)
+        self.assertEqual(list(self.home.rglob('.handoff-backup-*')),[])
+
+    def test_interrupted_restore_leaves_a_normal_file(self):
+        from bundle import digest
+        command=self.home/'.claude/skills/handoff/SKILL.md'
+        command.parent.mkdir(parents=True)
+        command.write_text('old')
+        known={'.claude/skills/handoff/SKILL.md':[digest(b'old')]}
+        self.handoff('install','claude',known=known)
+        backup=next(command.parent.glob('.handoff-backup-*/previous'))
+        command.unlink()
+        command.hardlink_to(backup)
+        self.handoff('rollback','claude',known=known)
+        self.assertEqual((command.read_text(),command.stat().st_nlink),('old',1))
+
+    def test_damaged_handoff_record_is_named(self):
+        self.handoff('install','claude')
+        record=self.home/'.local/share/agent-workflows/.local/handoff.json'
+        for text in ('','[]','{"a":1}','{"a":{"ours":[]}}'):
+            record.write_text(text)
+            for action in ('install','doctor','rollback'):
+                self.assertIn('handoff.json is damaged',self.handoff(action,'claude'))
+
+    def test_released_handoff_commands_are_recorded(self):
+        from candidate_lock import released_commands
+        known=json.loads((ROOT/'catalog/handoff-commands.json').read_text())
+        for name,sha in released_commands().items():
+            self.assertIn(sha,known[name],'Run candidate_lock.py --write')
 
     def test_outdated_codex_install_is_checked_before_an_update(self):
-        import portable
-        state=dict(releaseManifestSha256='old',resources=[
-            dict(targetRoot='local_bin',target='codex',kind='file'),
-            dict(targetRoot='codex_home',target='AGENTS.md',kind='file'),
-            dict(targetRoot='codex_home',target='config.toml',kind='toml-merge',managedPaths=[dict(path=['model'],value='old')])])
         codex=self.home/'.codex'
         (codex/'.codex-setup').mkdir(parents=True)
-        (codex/'.codex-setup/state.json').write_text(json.dumps(state))
-        (codex/'AGENTS.md').write_text('managed by the old version')
-        (codex/'config.toml').write_text('model="old"\napproval_policy="never"\n')
-        with zipfile.ZipFile(self.exe) as archive:
-            files={n.removeprefix('codex/'):archive.read(n) for n in archive.namelist() if n.startswith('codex/')}
-        self.enterContext(patch.dict(os.environ,self.env))
-        problems=portable.codex_conflicts(self.home,files,False,portable.codex_state(self.home))
-        self.assertEqual(len(problems),1)
-        self.assertIn('different values for approval_policy. Change them, then',problems[0])
-        # This record is incomplete, so the installation fails its own check.
+        state=codex/'.codex-setup/state.json'
+        state.write_text(json.dumps(dict(releaseManifestSha256='old',resources=[dict(targetRoot='local_bin',target='codex')])))
         output=self.invoke('plan','both')
         self.assertIn('to be updated',output)
         self.assertIn('managed state is missing or has an unsupported schema',output)
+        before=state.read_bytes()
         self.invoke('install','both',fail=True)
         self.assertFalse((self.home/'.local/share/agent-workflows').exists())
+        self.assertEqual(state.read_bytes(),before)
         self.invoke('doctor','codex',fail=True)
 
     @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
@@ -405,7 +489,7 @@ for _ in range(300):
         self.assertFalse(launcher.with_name('codex-managed').exists())
 
     def test_launcher_repair(self):
-        self.invoke('install','shared')
+        # Like an older codex-setup installation, there is no shared runtime yet.
         self.toolchain()
         from full_setup import build_full
         setup=Path(build_full('balanced')['installer'])/'bin/codex-setup'
@@ -424,6 +508,8 @@ for _ in range(300):
         self.assertTrue(launcher.is_symlink())
         self.invoke('repair-launcher','codex')
         self.assertEqual(launcher.read_bytes(),expected)
+        self.assertFalse((self.home/'.local/share/agent-workflows').exists())
+        self.invoke('install','codex')
         self.invoke('doctor','codex')
         self.invoke('rollback','codex')
         self.assertEqual(os.readlink(launcher),'standalone')
