@@ -47,7 +47,6 @@ class SharedRuntime(unittest.TestCase):
             prepare_shared(self.home,'balanced',apply=True)
         self.assertFalse((self.home/'share').exists())
 
-    @unittest.skipUnless(os.environ.get('CHECK_LOCAL_PINS'),'requires both sibling repositories')
     def test_all_installer_locks(self):
         for name,expected in json.loads((ROOT/'catalog/full.json').read_text()).items():
             base=self.home/name

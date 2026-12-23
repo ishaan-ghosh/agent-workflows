@@ -11,7 +11,6 @@ import unittest
 from bundle import ROOT
 
 
-@unittest.skipUnless(os.getenv('CHECK_LOCAL_PINS'),'needs local build inputs')
 class PortableTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

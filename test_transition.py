@@ -61,7 +61,6 @@ class Transition(unittest.TestCase):
         self.sample(33)
         self.assertIn('33%',self.notify(hook_event_name='UserPromptSubmit'))
 
-    @unittest.skipUnless(os.getenv('CHECK_LOCAL_PINS'),'requires pinned Claude source')
     def test_cached_hook_retries_failed_delivery(self):
         dest=self.home/'market'
         marketplace(self.release,dest)

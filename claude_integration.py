@@ -1,14 +1,13 @@
-"""Adapt the upstream 0.1.4 plugin without changing the installed shared release."""
+"""Adapt the vendored 0.1.4 plugin without changing the installed shared release."""
 import json
 import re
-import subprocess
 from bundle import ROOT,checked,require
 
-UPSTREAM='416770aa9ad91b38b04d119e40fc21dc4fb9bd1a'
+SOURCE=ROOT/'vendor/claude-code-setup'
 
 
 def upstream(path):
-    return subprocess.check_output(['git','-C',ROOT.parent/'claude-code-setup','show',UPSTREAM+':'+path])
+    return checked(SOURCE/path)
 
 
 def integrate(files,release):

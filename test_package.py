@@ -11,7 +11,6 @@ from migration_preview import compare, conflicts, limited_targets, report
 from package_preview import archive, roundtrip, stage
 
 
-@unittest.skipUnless(os.getenv('CHECK_LOCAL_PINS'),'requires pinned setup commits')
 class Package(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

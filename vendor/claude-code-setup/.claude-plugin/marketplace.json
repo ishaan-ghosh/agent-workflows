@@ -1,0 +1,14 @@
+{
+  "name": "claude-code-setup",
+  "owner": {
+    "name": "Ishaan Ghosh"
+  },
+  "description": "Ishaan's shared Claude Code setup: engineering skills, audit flow, and read/model/session policy hooks.",
+  "plugins": [
+    {
+      "name": "dev-setup",
+      "source": "./",
+      "description": "Engineering skills (tdd, diagnose, grill-with-docs, improve-codebase-architecture, to-prd, plus pinned Superpowers brainstorming/writing-plans/verification/parallel-dispatch/code-review skills), a human-in-the-loop audit-flow skill with the /audit command, model-pinned reviewer/adversarial-reviewer/verifier/worker/explorer/researcher agents, a search-first read-policy hook, and session/model-policy hooks that route subagents (Haiku for context collection, Sonnet for implementation and initial reviews, Opus for adversarial review and verification)."
+    }
+  ]
+}

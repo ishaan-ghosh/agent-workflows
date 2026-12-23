@@ -157,16 +157,14 @@ def upgrade(release, repo):
 
 def codex_source(repo):
     repo.mkdir()
-    pin = json.loads((ROOT/'catalog/manifest.json').read_text())['pins']['codex-setup']
-    def git(*args):
-        return subprocess.check_output(['git','-C',ROOT.parent/'codex-setup',*args])
-    for raw in git('ls-tree','-rz','--name-only',pin,'lib','payload','release.json',
-                   'tests/core/lifecycle.test.mjs').split(b'\0'):
-        if raw:
-            rel = raw.decode()
-            path = repo/relative(rel)
-            path.parent.mkdir(parents=True,exist_ok=True)
-            path.write_bytes(git('show',pin+':'+rel))
+    source = ROOT/'vendor/codex-setup'
+    paths = [source/'release.json',source/'tests/core/lifecycle.test.mjs']
+    for name in ('lib','payload'):
+        paths.extend(p for p in (source/name).rglob('*') if p.is_symlink() or not p.is_dir())
+    for path in paths:
+        dest = repo/path.relative_to(source)
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_bytes(checked(path))
 
 
 def rehearse(profile='balanced'):

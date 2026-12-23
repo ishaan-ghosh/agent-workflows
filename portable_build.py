@@ -9,7 +9,7 @@ import zipfile
 
 from adapters import check_candidate
 from bundle import ROOT, checked, digest, payload, require
-from full_setup import assemble, pinned_codex
+from full_setup import assemble, codex_file
 
 
 def package(profile):
@@ -27,7 +27,7 @@ def package(profile):
             if p.is_file():
                 data[str(p.relative_to(stage))]=checked(p)
     data['repair_launcher.mjs']=checked(ROOT/'repair_launcher.mjs')
-    data['notices/codex.md']=pinned_codex('THIRD_PARTY_NOTICES.md')
+    data['notices/codex.md']=codex_file('THIRD_PARTY_NOTICES.md')
     require(data['notices/codex.md']==data['shared/catalog/codex-setup-notices.md'],
             'Codex notices differ from the reviewed catalog')
     data['plan.json']=json.dumps(dict(profile=profile,lock=lock,
