@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -114,7 +115,7 @@ def main():
             verify(release)
         if use_codex:
             run_client('codex',action,
-                       action=='rollback' and codex_already_undone(home,installed,outdated,release,handoff),
+                       action=='rollback' and codex_already_undone(home,installed,outdated,release,handoff,json.loads(codex['release.json'])['version']),
                        lambda:manage_codex(action,home,codex,installed,args.migrate_managed_config,outdated),
                        lambda:manage_handoff(action,home,release,handoff,'codex'))
         if use_claude:
@@ -179,9 +180,15 @@ def codex_problems(home,files,migrate):
     problems=[]
     for row in json.loads(result.stdout):
         path,message,remaining=row.get('path'),row['message'],row.get('remaining')
-        if row.get('launcher'):
+        if row.get('launcher')=='repairable':
             text=('Your codex command no longer starts the managed version, probably because Codex updated itself. '
                   'Run this file with "repair-launcher codex" to restore it, then run install again.')
+        elif row.get('launcher')=='linked':
+            text=(f'{path} now links to another Codex. Remove that link and run this file with '
+                  '"repair-launcher codex" to restore the managed command, then run install again.')
+        elif row.get('settings'):
+            text=(f'{path} has managed settings that were changed. Set these back, then run install again: '
+                  +', '.join(row['settings']))
         elif row.get('managed') and 'conflicts with' not in message:
             text=f'{path} changed since it was installed. Restore the original, then run install again. ({message})'
         elif message.startswith('unmanaged file blocks install'):
@@ -198,7 +205,7 @@ def codex_problems(home,files,migrate):
     return problems
 
 
-def codex_already_undone(home,installed,outdated,release,files):
+def codex_already_undone(home,installed,outdated,release,files,version):
     """Decide whether a rollback has nothing left to do. Stop if this looks like the wrong file or directory."""
     if not installed:
         require(not os.path.lexists(home/'.local/bin/codex-read-policy'),
@@ -208,7 +215,8 @@ def codex_already_undone(home,installed,outdated,release,files):
     if outdated:
         name=HANDOFF['codex'][0]
         row=handoff_record(release.parents[1]).get(name)
-        require(not row or row['ours'][-1]==digest(commands(home,release,files)[home/name]),
+        undone=[read(path).get('version') for path in (codex_root(home)/'.codex-setup').glob('state.rolled-back-*.json')]
+        require(version in undone and (not row or row['ours'][-1]==digest(commands(home,release,files)[home/name])),
                 'A different version of the Codex setup is installed. Use the file that installed it')
         return True
     return False
@@ -551,13 +559,21 @@ def _manage_claude(action,home,release,plugin,sha,writer):
         record=dict(history)
         if not prior:
             record.pop('switchFrom',None)
+        edited='context.mjs" sample' in str((status or {}).get('command'))
+        if action=='rollback' and not resume and not edited:
+            # The user has since replaced or removed the whole status line. Keep their choice.
+            record['generated']=status is None
+            record['wrapperHash']=checksum(status_line(release,status if status is not None else SILENT_STATUS))
+            resume=True
         if checksum(status)==record['wrapperHash']:
             require(isinstance(status,dict) and isinstance(status.get('command'),str),'Expected status wrapper')
             tail=status['command'].partition(' sample | (\n')[2]
             wrapper=status_line(release,{**status,'command':tail[:-2]})
             require(wrapper==status,'Status wrapper mismatch')
         else:
-            require(resume and record['generated']==(status is None),'Status line changed after installation')
+            require(resume and record['generated']==(status is None),
+                    'The installed status line was edited. Undo that edit, or replace the whole status line with your own'
+                    if edited else 'The status line was replaced after installation. Roll back to keep yours, then install again')
             wrapper=status_line(release,status if status is not None else SILENT_STATUS)
             require(checksum(wrapper)==record['wrapperHash'],'Status line changed during installation')
         require(not record['generated'] or wrapper==status_line(release,SILENT_STATUS),
@@ -617,14 +633,23 @@ def _manage_claude(action,home,release,plugin,sha,writer):
 
 def retire_claude(home,local,sha,writer):
     """Undo an older release of this setup so the new one can take its place."""
-    if not optional(home/'.claude/settings.json').get('enabledPlugins',{}).get(NEW):
-        return
+    enabled=optional(home/'.claude/settings.json').get('enabledPlugins',{}).get(NEW)
     source=optional(home/'.claude/plugins/known_marketplaces.json').get('workflow-preview',{}).get('source',{})
     active=Path(source.get('path','')).name
     record=optional(local/f'claude-{active}.json') if re.fullmatch('[a-f0-9]{64}',active) else {}
-    if active!=sha and record.get('phase')=='active':
+    # An interrupted switch may have disabled the plugin already. Finish undoing it.
+    if active!=sha and (record.get('phase')=='active' and enabled or record.get('phase') in ('installing','rolling-back')):
         check_record(record,active)
         _manage_claude('rollback',home,local/'releases'/record['release'],{},active,writer)
+
+
+def finish(args,**options):
+    """Run a step that must not stop halfway. Ctrl-C and closing the terminal do not reach it."""
+    previous=signal.signal(signal.SIGINT,signal.SIG_IGN)
+    try:
+        subprocess.run(args,check=True,start_new_session=True,**options)
+    finally:
+        signal.signal(signal.SIGINT,previous)
 
 
 def manage_codex(action,home,files,installed,migrate,outdated=False):
@@ -635,6 +660,8 @@ def manage_codex(action,home,files,installed,migrate,outdated=False):
     with codex_setup(home,files) as (repo,env,data):
         def run(*args):
             subprocess.run(args,cwd=repo,env=env,check=True)
+        def change(*args):
+            finish(args,cwd=repo,env=env)
         setup=repo/'bin/codex-setup'
         current=data/'toolchains/current'
         if action.endswith('-launcher'):
@@ -647,14 +674,14 @@ def manage_codex(action,home,files,installed,migrate,outdated=False):
                 run(repo/'bin/bootstrap')
         if action=='install' and outdated:
             # A failed update puts the previous toolchain back. A dry run would not.
-            run(setup,'update')
+            change(setup,'update')
         elif action=='install' and not installed:
             flags=['--migrate-managed-config'] if migrate else []
             run(setup,'install','--dry-run',*flags)
-            run(setup,'install',*flags)
+            change(setup,'install',*flags)
         if action=='rollback':
             run(setup,'rollback','--dry-run')
-            run(setup,'rollback')
+            change(setup,'rollback')
         else:
             run(setup,'doctor')
 

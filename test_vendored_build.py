@@ -68,6 +68,29 @@ class VendoredBuild(unittest.TestCase):
         with patch('package_preview.codex_source',edited), self.assertRaisesRegex(ValueError,'drift'):
             portable_build.package('balanced')
 
+    def test_a_toolchain_change_alone_is_a_new_codex_version(self):
+        # Otherwise an update would report success and leave the old Codex in place.
+        from candidate_lock import candidate
+        locked=json.loads((ROOT/'catalog/candidates.json').read_text())['balanced']
+        read=adapters.checked
+        for name in ('component-lock.json','package-lock.json'):
+            with self.subTest(name=name), patch.object(
+                    adapters,'checked',lambda path,name=name: read(path)+(b'\n' if path.name==name else b'')):
+                changed=candidate('balanced')
+                self.assertNotEqual(changed['codex'],locked['codex'])
+                self.assertEqual(changed['claude'],locked['claude'])
+
+    def test_unshipped_claude_files_are_named(self):
+        import candidate_lock
+        for name in ('agents/extra.md','hooks/scripts/extra.mjs'):
+            with self.subTest(name=name):
+                path=self.vendor/'claude-code-setup'/name
+                path.write_text('x')
+                with self.assertRaisesRegex(ValueError,'extra'):
+                    candidate_lock.check_claude_files()
+                path.unlink()
+        candidate_lock.check_claude_files()
+
 
 if __name__=='__main__':
     unittest.main()

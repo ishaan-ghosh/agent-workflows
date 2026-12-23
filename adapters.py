@@ -158,7 +158,9 @@ def upgrade(release, repo):
         path.write_bytes(b''.join(original))
         entries[source]['sha256']=digest(checked(path))
     spec.update(artifacts=list(entries.values()))
-    spec['version']='0.1.1-preview.2.h'+digest(json.dumps(spec,sort_keys=True).encode())[:16]
+    # A new toolchain alone must also be a new version, or installs would not update to it.
+    locks=[digest(checked(ROOT/'vendor/codex-setup'/name)) for name in ('component-lock.json','toolchain/package-lock.json')]
+    spec['version']='0.1.1-preview.2.h'+digest(json.dumps([spec,locks],sort_keys=True).encode())[:16]
     (repo/'candidate.json').write_text(json.dumps(spec))
 
 

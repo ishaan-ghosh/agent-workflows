@@ -8,6 +8,7 @@ from pathlib import Path
 from adapters import candidate_digest, codex_source, marketplace, upgrade
 from bundle import CAT, ROOT, build, checked, digest, payload, project
 from bundle import require
+import claude_integration
 from full_setup import assemble, fingerprint
 from install_handoff import SOURCES, commands
 
@@ -40,7 +41,13 @@ def save(path,data):
 def listed(folder,names,lock):
     """An unlisted file is never shipped, so say so."""
     actual={p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()}
-    require(actual==set(names),f'{lock} does not match {folder.relative_to(ROOT)}: {sorted(actual^set(names))}')
+    require(actual==set(names),f'{lock} does not match {folder}: {sorted(actual^set(names))}')
+
+
+def check_claude_files():
+    source=claude_integration.SOURCE
+    listed(source/'agents',[name+'.md' for name,_ in claude_integration.AGENTS],'claude_integration.py')
+    listed(source/'hooks/scripts',claude_integration.SCRIPTS,'claude_integration.py')
 
 
 def released_commands():
@@ -54,6 +61,7 @@ def released_commands():
 
 def refresh():
     """Later locks depend on earlier ones, so the order matters."""
+    check_claude_files()
     path=CAT/'manifest.json'
     manifest=json.loads(checked(path))
     listed(CAT/'source',[row['source'] for row in manifest['files']],'catalog/manifest.json')

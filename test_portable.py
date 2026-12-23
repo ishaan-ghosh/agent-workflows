@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -238,7 +239,15 @@ class PortableTests(unittest.TestCase):
         self.handoff('install','codex')
         release=self.home/'.local/share/agent-workflows/.local/releases'/('a'*64)
         files={p:(ROOT/'skills/handoff'/p).read_bytes() for p in ('SKILL.md','scripts/pause.py','agents/openai.yaml')}
-        undone=lambda installed,outdated,release=release: portable.codex_already_undone(self.home,installed,outdated,release,files)
+        undone=lambda installed,outdated,release=release: portable.codex_already_undone(self.home,installed,outdated,release,files,'v2')
+        setup=self.home/'.codex/.codex-setup'
+        setup.mkdir(parents=True)
+        (setup/'state.rolled-back-1.json').write_text(json.dumps(dict(version='v1')))
+        # Versions that differ only in Codex files share their /handoff command.
+        with patch.dict(os.environ,CODEX_HOME=str(self.home/'.codex')), self.assertRaisesRegex(ValueError,'different version'):
+            undone(True,True)
+        (setup/'state.rolled-back-2.json').write_text(json.dumps(dict(version='v2')))
+        self.enterContext(patch.dict(os.environ,CODEX_HOME=str(self.home/'.codex')))
         self.assertTrue(undone(True,True))
         with self.assertRaisesRegex(ValueError,'different version'):
             undone(True,True,release.with_name('b'*64))
@@ -301,6 +310,24 @@ class PortableTests(unittest.TestCase):
         for name,sha in released_commands().items():
             self.assertIn(sha,known[name],'Run candidate_lock.py --write')
 
+    def test_unsuitable_node_is_not_blamed_on_the_users_files(self):
+        old=self.root/'old.cjs'
+        old.write_text('delete globalThis.structuredClone\n')
+        self.env['NODE_OPTIONS']=f'--require {old}'
+        output=self.invoke('plan','codex')
+        self.assertIn('could not be checked in advance',output)
+        self.assertNotIn('Before installing',output)
+
+    def test_interrupt_lets_a_codex_change_finish(self):
+        script="import portable,sys; portable.finish(['sh','-c','echo started; sleep 1; echo done >done'],cwd=sys.argv[1])"
+        proc=subprocess.Popen([sys.executable,'-B','-c',script,self.root],cwd=ROOT,stdout=subprocess.PIPE,
+                              text=True,start_new_session=True)
+        self.assertEqual(proc.stdout.readline(),'started\n')
+        os.killpg(proc.pid,signal.SIGINT)
+        proc.wait(10)
+        proc.stdout.close()
+        self.assertEqual((self.root/'done').read_text(),'done\n')
+
     def test_outdated_codex_install_is_checked_before_an_update(self):
         codex=self.home/'.codex'
         (codex/'.codex-setup').mkdir(parents=True)
@@ -338,6 +365,53 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(after['enabledPlugins']['dev-setup@workflow-preview'])
         self.assertEqual(list(self.home.glob('.claude/skills/handoff')),[])
 
+    @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
+    def test_newer_file_finishes_an_interrupted_claude_update(self):
+        from portable_build import package
+        import portable
+        newer=self.exe
+        self.exe=self.root/'older.pyz'
+        shutil.copyfile(package('economy'),self.exe)
+        self.invoke('install','claude')
+        local=self.home/'.local/share/agent-workflows/.local'
+        state=next(local.glob('claude-*.json'))
+        # Retiring the older version was killed after disabling its plugin.
+        record=json.loads(state.read_text())
+        portable.save_record(state,state.stem.removeprefix('claude-'),record,record,'rolling-back')
+        subprocess.run(['claude','plugin','disable','dev-setup@workflow-preview','--scope','user'],
+                       env=self.env,cwd=self.root,check=True,capture_output=True)
+        self.exe=newer
+        self.invoke('install','claude')
+        self.invoke('doctor','claude')
+        self.invoke('rollback','claude')
+        self.assertNotIn('statusLine',json.loads((self.home/'.claude/settings.json').read_text()))
+
+    @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
+    def test_a_replaced_status_line_is_kept(self):
+        from portable_build import package
+        settings=self.home/'.claude/settings.json'
+        mine=dict(type='command',command='echo chosen later')
+        def choose(value):
+            data=json.loads(settings.read_text())
+            data.pop('statusLine')
+            settings.write_text(json.dumps({**data,**({'statusLine':value} if value else {})}))
+        newer,self.exe=self.exe,self.root/'older.pyz'
+        shutil.copyfile(package('economy'),self.exe)
+        self.invoke('install','claude')
+        choose(mine)
+        self.exe=newer
+        self.invoke('install','claude')
+        self.assertIn('echo chosen later',json.loads(settings.read_text())['statusLine']['command'])
+        self.invoke('doctor','claude')
+        self.invoke('rollback','claude')
+        self.assertEqual(json.loads(settings.read_text())['statusLine'],mine)
+        self.invoke('install','claude')
+        choose(None)
+        self.invoke('rollback','claude')
+        after=json.loads(settings.read_text())
+        self.assertNotIn('statusLine',after)
+        self.assertFalse(after['enabledPlugins']['dev-setup@workflow-preview'])
+
     def test_newer_file_updates_codex_in_place(self):
         self.toolchain()
         from portable_build import package
@@ -356,6 +430,12 @@ class PortableTests(unittest.TestCase):
         self.invoke('install','codex',fail=True)
         self.assertEqual(role.read_text(),before+'# mine')
         role.write_text(before)
+        config=self.home/'.codex/config.toml'
+        original=config.read_text()
+        config.write_text(original.replace('model = "gpt-6.2-sol"','model = "gpt-6"',1))
+        self.assertNotEqual(config.read_text(),original)
+        self.assertIn('Set these back, then run install again: model = "gpt-6.2-sol"',self.invoke('plan','codex'))
+        config.write_text(original)
         self.invoke('install','codex')
         self.invoke('doctor','codex')
         self.assertIn('gpt-6.3-astra',role.read_text())
@@ -513,6 +593,30 @@ for _ in range(300):
         self.invoke('doctor','codex')
         self.invoke('rollback','codex')
         self.assertEqual(os.readlink(launcher),'standalone')
+
+    def test_launcher_repair_without_an_earlier_codex(self):
+        self.toolchain()
+        from portable_build import package
+        newer,self.exe=self.exe,self.root/'older.pyz'
+        shutil.copyfile(package('economy'),self.exe)
+        self.invoke('install','codex')
+        launcher=self.home/'.local/bin/codex'
+        expected=launcher.read_bytes()
+        launcher.unlink()
+        launcher.symlink_to('standalone')
+        self.exe=newer
+        self.assertIn('Remove that link',self.invoke('plan','codex'))
+        self.invoke('repair-launcher','codex',fail=True)
+        self.assertEqual(os.readlink(launcher),'standalone')
+        launcher.unlink()
+        self.assertIn('repair-launcher codex',self.invoke('plan','codex'))
+        self.invoke('repair-launcher','codex')
+        self.assertEqual(launcher.read_bytes(),expected)
+        self.invoke('install','codex')
+        self.invoke('rollback','codex')
+        self.exe=self.root/'older.pyz'
+        self.invoke('rollback','codex')
+        self.assertFalse(launcher.exists())
 
     @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
     def test_status_preservation(self):

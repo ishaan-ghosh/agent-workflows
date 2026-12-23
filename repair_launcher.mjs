@@ -1,4 +1,4 @@
-// Restore one exact, previously displaced launcher. No new ownership or state edits.
+// Restore the managed launcher if it is missing or the original link is back. No new ownership or state edits.
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -20,13 +20,14 @@ async function check(){
   const launcher=release.artifacts.find(isLauncher)
   // The restored bytes must be exactly those the installed release recorded.
   // Older releases share this launcher and can be repaired before an update.
-  if(!resource?.displacedSymlink || !launcher ||
+  if(!resource || !launcher ||
      resource.installedSha256!==launcher.sha256 || resource.mode!==launcher.mode)
-    throw Error('No matching migrated launcher')
+    throw Error('No matching managed launcher')
   const destination=lifecycle.resourcePath(resource)
   const live=await lifecycle.inspectFileLeaf(destination,'launcher')
-  if(stableJson(live.snapshot)!==stableJson(resource.displacedSymlink))
-    throw Error('Current launcher is not the exact originally displaced link')
+  if(live.snapshot.type!=='missing' &&
+     (!resource.displacedSymlink || stableJson(live.snapshot)!==stableJson(resource.displacedSymlink)))
+    throw Error(`${destination} is not the managed launcher or the link it replaced. Remove it if you do not need it, then try again.`)
   assert.equal(await lifecycle.doctor(),1)
   if(errors.length!==1 || errors[0]!=='doctor: invalid, missing, or drifted managed resource: local_bin:codex')
     throw Error('Expected only launcher drift. Run doctor before recovery.')
@@ -35,7 +36,7 @@ async function check(){
     await lifecycle.writeFileOutcome(destination,{type:'file'},launcher.contents,launcher.mode)
     assert.equal(await lifecycle.doctor(),0)
   }
-  console.log(apply?'Restored exact managed launcher. Doctor passed.':'Only the original displaced launcher link drifted. No changes made.')
+  console.log(apply?'Restored exact managed launcher. Doctor passed.':'Only the launcher drifted and it can be repaired. No changes made.')
 }
 try {
   await lifecycle.preflightRoots()

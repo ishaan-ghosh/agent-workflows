@@ -4,6 +4,10 @@ import re
 from bundle import ROOT,checked,require
 
 SOURCE=ROOT/'vendor/claude-code-setup'
+AGENTS=[('worker','worker'),('reviewer','review'),('adversarial-reviewer','gate'),
+        ('audit-verifier','gate'),('repo-explorer','collection'),
+        ('web-researcher','research'),('github-researcher','research')]
+SCRIPTS=('model-policy.mjs','read-policy.mjs','session-policy.mjs')
 
 
 def upstream(path):
@@ -12,9 +16,7 @@ def upstream(path):
 
 def integrate(files,release):
     roles=json.loads(checked(release/'routes.json'))['claude']
-    for name,tier in [('worker','worker'),('reviewer','review'),('adversarial-reviewer','gate'),
-                      ('audit-verifier','gate'),('repo-explorer','collection'),
-                      ('web-researcher','research'),('github-researcher','research')]:
+    for name,tier in AGENTS:
         key=f'agents/{name}.md'
         text=upstream(key).decode()
         text=re.sub(r'^model: \w+$','model: '+roles[tier],text,flags=re.M)
