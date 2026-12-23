@@ -22,14 +22,24 @@ async function linuxDistribution() {
 	return values;
 }
 
-export async function platformId() {
-	if (process.platform === "darwin" && process.arch === "arm64") return "darwin-arm64";
-	if (process.platform === "linux" && process.arch === "x64") {
-		const distro = await linuxDistribution();
+// The pinned Node.js for Linux needs glibc 2.28. Codex itself is static.
+const hasGlibc = (version) => {
+	const [major, minor] = (version ?? "0.0").split(".").map(Number);
+	return major > 2 || (major === 2 && minor >= 28);
+};
+
+export async function platformId({ platform = process.platform, arch = process.arch, distro, ...rest } = {}) {
+	if (platform === "darwin" && arch === "arm64") return "darwin-arm64";
+	if (platform === "linux" && arch === "x64") {
+		const glibc = "glibc" in rest ? rest.glibc : process.report.getReport().header.glibcVersionRuntime;
+		if (!hasGlibc(glibc)) throw new Error("unsupported v1 platform: linux-x64 without glibc 2.28 or newer");
+		distro ??= await linuxDistribution();
 		if (distro.ID === "ubuntu" && distro.VERSION_ID === "24.04") return "ubuntu-24.04-amd64";
 		if (distro.ID === "arch" || distro.ID === "cachyos" || (distro.ID_LIKE ?? "").split(/\s+/).includes("arch")) return "arch-amd64";
+		// Every x64 distribution gets the same downloads.
+		return "linux-x64";
 	}
-	throw new Error(`unsupported v1 platform: ${process.platform}-${process.arch}`);
+	throw new Error(`unsupported v1 platform: ${platform}-${arch}`);
 }
 
 function parseMode(value, kind) {

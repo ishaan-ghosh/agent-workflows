@@ -1,6 +1,15 @@
 """Install a shared runtime and either or both client adapters. Run plan first."""
+import sys
+
+# The imports below fail on an older Python, so check first. Apple's python3 is 3.9.
+if sys.version_info<(3,11):
+    sys.exit('This setup needs Python 3.11 or newer, and this is '+'.'.join(map(str,sys.version_info[:3]))+
+             '. Nothing was changed.\nOn a Mac, run "brew install python", open a new terminal, check that '
+             '"python3 --version" shows the new version, then run the same command again.')
+
 import argparse
 from contextlib import contextmanager, nullcontext
+import errno
 import fcntl
 import json
 import os
@@ -9,7 +18,6 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import zipfile
 
@@ -104,6 +112,7 @@ def main():
             for client,used in (('codex',use_codex),('claude',use_claude)):
                 if used:
                     manage_handoff(action,home,release,handoff,client)
+            check_python(use_codex or use_claude)
             return
         require(not problems,'Codex needs attention first. Nothing was changed.\n'+'\n'.join(problems))
         if action=='install':
@@ -125,6 +134,20 @@ def main():
                        action=='rollback' and claude_already_undone(home,release.parents[1],lock['claude']),
                        lambda:_manage_claude(action,home,release,plugin,lock['claude'],writer),
                        lambda:manage_handoff(action,home,release,handoff,'claude'))
+    check_python(action in ('install','doctor') and (use_codex or use_claude))
+
+
+def check_python(used):
+    """The /handoff command runs python3 later, whichever Python runs this file."""
+    python=shutil.which('python3')
+    try:
+        suitable=python and not subprocess.run([python,'-I','-c','import sys; sys.exit(sys.version_info<(3,11))'],
+                                               capture_output=True).returncode
+    except OSError:
+        suitable=False
+    if used and not suitable:
+        print('/handoff needs python3 to be version 3.11 or newer. The python3 on your PATH is older or missing. '
+              'On a Mac, run "brew install python" and open a new terminal.',flush=True)
 
 
 TITLES={'claude':'Claude Code','codex':'Codex'}
@@ -183,9 +206,11 @@ def codex_problems(home,files,migrate):
         node=node if node.is_file() else shutil.which('node')
         result=node and subprocess.run([node,repo/'check_install.mjs',home,codex_root(home),data,str(migrate).lower()],
                                        cwd=repo,env=env,capture_output=True,text=True)
-    if not result or result.returncode:
+    # An Intel Node also runs on an Apple Silicon Mac. The setup downloads its own native one.
+    translated=result and 'unsupported v1 platform: darwin-x64' in result.stdout and os.uname().machine=='arm64'
+    if not result or result.returncode or translated:
         print('Existing Codex files could not be checked in advance. '
-              'Put a current Node on PATH to check them before the download.',flush=True)
+              'Put a current Node for this system on PATH to check them before the download.',flush=True)
         return []
     problems=[]
     for row in json.loads(result.stdout):
@@ -201,6 +226,9 @@ def codex_problems(home,files,migrate):
                   +', '.join(row['settings']))
         elif row.get('managed') and 'conflicts with' not in message:
             text=f'{path} changed since it was installed. Restore the original, then run install again. ({message})'
+        elif message.startswith('unsupported v1 platform'):
+            text=('The Codex side supports Apple Silicon Macs and x64 Linux with glibc 2.28 or newer, so not Alpine, '
+                  f'ARM Linux or Intel Macs. You can still set up Claude Code with "install claude". ({message})')
         elif message.startswith('unmanaged file blocks install'):
             text=f'{path} already exists. Move it aside, then run install again.'
         elif path and not remaining:
@@ -498,7 +526,7 @@ def sync_preview(root,settings,installed,destination,cli):
             and unrelated(after)==unrelated(settings)
             and after.get('statusLine')==settings.get('statusLine')
             and after.get('enabledPlugins',{})==settings.get('enabledPlugins',{}),
-            'Settings changed during preview update')
+            'Claude changed its settings while switching versions. Run the same command again')
 
 
 @contextmanager
@@ -587,7 +615,7 @@ def _manage_claude(action,home,release,plugin,sha,writer):
             wrapper=status_line(release,{**status,'command':tail[:-2]})
             require(wrapper==status,'Status wrapper mismatch')
         else:
-            require(resume and record['generated']==(status is None),
+            require(resume and not edited and record['generated']==(status is None),
                     'The installed status line was edited. Undo that edit, or replace the whole status line with your own'
                     if edited else 'The status line was replaced after installation. Roll back to keep yours, then install again')
             wrapper=status_line(release,status if status is not None else SILENT_STATUS)
@@ -657,6 +685,13 @@ def retire_claude(home,local,sha,writer):
     if active!=sha and (record.get('phase')=='active' and enabled or record.get('phase') in ('installing','rolling-back')):
         check_record(record,active)
         _manage_claude('rollback',home,local/'releases'/record['release'],{},active,writer)
+    # This version's own switch may have stopped before another version was installed.
+    # That record no longer describes what is registered, so start again.
+    state=local/f'claude-{sha}.json'
+    mine=optional(state)
+    if active not in ('',sha,mine.get('switchFrom')) and mine.get('phase') in ('installing','rolling-back'):
+        check_record(mine,sha)
+        save_record(state,sha,mine,{k:v for k,v in mine.items() if k not in ('switchFrom','registering')},'inactive')
 
 
 def finish(args,**options):
@@ -676,11 +711,15 @@ def manage_codex(action,home,files,installed,migrate,outdated=False):
     with codex_setup(home,files) as (repo,env,data):
         def run(*args):
             subprocess.run(args,cwd=repo,env=env,check=True)
+        def rehearse(*args):
+            subprocess.run([*args,'--dry-run'],cwd=repo,env=env,check=True,stdout=subprocess.DEVNULL)
         def change(*args):
             finish(args,cwd=repo,env=env)
         setup=repo/'bin/codex-setup'
         current=data/'toolchains/current'
         if action.endswith('-launcher'):
+            locked=codex_lock_problem(home)
+            require(not locked,locked)
             run(current/'node/bin/node',repo/'repair_launcher.mjs',action,home,codex_root(home),data)
             return
         if action=='install' and (outdated or not installed):
@@ -693,12 +732,12 @@ def manage_codex(action,home,files,installed,migrate,outdated=False):
             change(setup,'update')
         elif action=='install' and not installed:
             flags=['--migrate-managed-config'] if migrate else []
-            run(setup,'install','--dry-run',*flags)
+            rehearse(setup,'install',*flags)
             change(setup,'install',*flags)
         if action=='rollback':
             locked=codex_lock_problem(home)
             require(not locked,locked)
-            run(setup,'rollback','--dry-run')
+            rehearse(setup,'rollback')
             change(setup,'rollback')
         else:
             run(setup,'doctor')
@@ -708,4 +747,6 @@ if __name__=='__main__':
     try:
         main()
     except (OSError,ValueError,KeyError,subprocess.SubprocessError,zipfile.BadZipFile) as error:
+        if isinstance(error,OSError) and error.errno==errno.ENOEXEC:
+            error=f'{error.filename} is not a working program. Run it in a terminal to see why, then try again'
         sys.exit(f'Setup stopped: {error}')
