@@ -18,7 +18,7 @@ The reminder asks Claude to update the ignored note at a safe break, capture wit
 
 ## Reproducing the offline checks
 
-Run these from agent-workflows with both pinned sibling checkouts available. The native probes need the local Docker image pinned in isolated.py, both client binaries, Python 3.11+, Git and Node 22. The installer rehearsals run all three profiles in disposable homes. They leave the selected preview unchanged.
+Run these from agent-workflows. The build reads `vendor/`. `claude_upgrade.py` also needs a full clone of claude-code-setup beside this checkout, because it starts from the old plugin versions. The native probes need the local Docker image pinned in isolated.py, both client binaries, Python 3.11+, Git and Node 22. The installer rehearsals run all three profiles in disposable homes. They leave the selected preview unchanged.
 
 - `python3 -B candidate_lock.py | diff -u catalog/candidates.json -` compares regenerated digests against the saved candidates. The lock binds each shared bundle, Claude marketplace and synthetic status wrapper, plus the Codex manifest and referenced file hashes. It detects drift. It does not authenticate a publisher or contain personal settings. Review differences before replacing a lock.
 - `CHECK_LOCAL_PINS=1 python3 -B -m unittest -q` and `CHECK_LOCAL_PINS=1 node --test` run the regression suites, including checks for changed hooks and agent definitions.
@@ -45,7 +45,7 @@ The Claude marketplace in the archive is a preview. Do not activate it alongside
 
 The archive's `claude/plugin` directory is the single `dev-setup@claude-code-setup` marketplace root for everyone. Its parent directory is a disposable discovery harness. Install only one copy. The plugin expects its pinned shared runtime under the current user's home. Updating the plugin alone does not provision that runtime or wrap an existing status command.
 
-The shared bundle retains the 0.1.3 source pin. The Claude adapter reads [0.1.4](https://github.com/ishaan-ghosh/claude-code-setup/commit/416770aa9ad91b38b04d119e40fc21dc4fb9bd1a) from the sibling Git object store and builds a separately locked 0.1.5 preview with seven agents. Fetch that revision before building if the sibling clone lacks it. Recheck the installed version and upstream branch before rollout.
+The shared bundle retains the 0.1.3 source pin. The Claude adapter reads [0.1.4](https://github.com/ishaan-ghosh/claude-code-setup/commit/416770aa9ad91b38b04d119e40fc21dc4fb9bd1a) from `vendor/claude-code-setup` and builds a separately locked 0.1.5 preview with seven agents. Recheck the installed version and upstream branch before rollout.
 
 Balanced uses Sonnet for primary and blind peer review. Separate reviewer sessions inspect the frozen target. Adversarial review is a mandatory critique of the two recorded reports by a fresh Opus session. An independent final code review follows the critique. A fresh Opus verifier must inspect each Sonnet primary finding when the peer used Sonnet. Opus handles final and single-pass reviews. The orchestrator checks actual model identities before synthesis. The finalizer cannot enforce that choice.
 
@@ -55,7 +55,7 @@ Linux discovery and isolated trials resolve the managed Codex launcher to its na
 
 ## Full Codex migration
 
-Use `python3 -B full_setup.py --profile balanced` from agent-workflows to build the full installer under ignored `.local/full/`. The command only writes local build artifacts. It combines the locked 50-resource candidate with the runtime from the sibling codex-setup checkout. The complete file inventory must match catalog/full.json. The sibling checkout's own release.json still describes the older 47-resource payload. Use the generated installer directory for the consolidated setup.
+Use `python3 -B full_setup.py --profile balanced` from agent-workflows to build the full installer under ignored `.local/full/`. The command only writes local build artifacts. It combines the locked 50-resource candidate with the runtime in `vendor/codex-setup`. The complete file inventory must match catalog/full.json. The vendored release.json still describes the older 47-resource payload. Use the generated installer directory for the consolidated setup.
 
 Run `python3 -B full_rehearsal.py` for a disposable end-to-end test. It downloads the runtime, npm packages and Chromium. A private temporary home and separate CODEX_HOME contain synthetic data only. The standalone CLI starts a conversation against a loopback Responses server. The test checks migration flags, doctor, version parity, strict config parsing, session identity and prior input, Playwright, rollback and a second resume. It expects the standalone CLI to have the same version as the pin. A CLI may issue unrelated background requests, so the test checks for both prompts in the same request. This does not test subscription availability, model quality, interactive terminal state or active subagent survival.
 

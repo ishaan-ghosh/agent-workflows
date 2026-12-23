@@ -37,8 +37,14 @@ def relative(name):
 
 def render(row):
     src=relative(row['source'])
-    raw=checked(CAT/'source'/src)
+    raw,codex=project(src)
     require(digest(raw)==row['sha256'],'Source drift: '+src)
+    require(digest(codex)==row['codex_sha256'],'Codex output drift: '+src)
+    return raw,codex
+
+
+def project(src):
+    raw=checked(CAT/'source'/src)
     overlay=CAT/'overlays'/(src+'.json')
     lines=raw.decode().splitlines(keepends=True)
     if os.path.lexists(overlay):
@@ -47,16 +53,16 @@ def render(row):
             require(0<=start<=end<=limit,'Invalid or overlapping overlay: '+src)
             lines[start:end]=[body]
             limit=start
-    codex=''.join(lines).encode()
-    require(digest(codex)==row['codex_sha256'],'Codex output drift: '+src)
-    return raw,codex
+    return raw,''.join(lines).encode()
 
 
 def payload(profile='balanced'):
     config=json.loads(checked(ROOT/'profiles.json'))
     require(profile in config['profiles'],'Unknown profile')
-    routes={client:{role:config['models'][client][tier] for role,tier in config['profiles'][profile].items()}
-            for client in CLIENTS}
+    routes={}
+    for client in CLIENTS:
+        tiers={**config['profiles'][profile],**config['overrides'].get(client,{}).get(profile,{})}
+        routes[client]={role:config['models'][client][tier] for role,tier in tiers.items()}
     manifest=json.loads(checked(CAT/'manifest.json'))
     files={}
     for row in manifest['files']:

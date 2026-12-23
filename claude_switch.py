@@ -166,7 +166,7 @@ def transition(home,market,wrapper,cli,rollback=False,previous=OLD,generated=Fal
             cli(action,end,'--scope','user')
         after=optional(path)
         require(unrelated(after)==unrelated(before),'Unrelated settings changed')
-        require(after.get('statusLine')==before.get('statusLine'),'Changed status line')
+        require(after.get('statusLine')==before.get('statusLine'),'Claude changed the status line while saving settings. Run the same command again')
         active=after.get('enabledPlugins',{})
         require((start==end or not active.get(start)) and (not end or active.get(end) is True),'Unexpected plugin selection')
         if not rollback:

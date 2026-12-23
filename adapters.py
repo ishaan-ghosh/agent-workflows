@@ -6,7 +6,7 @@ import re
 import subprocess
 import tempfile
 
-from bundle import ROOT, SHARED, build, checked, digest, payload, relative, require, verify
+from bundle import ROOT, SHARED, build, checked, digest, payload, relative, render, require, verify
 
 
 def check_candidate(release,client,folder):
@@ -137,6 +137,11 @@ def upgrade(release, repo):
             data = data.replace('model = "gpt-6-astra"', f'model = "{routes["parent"]}"')
             if name=='profiles/review.config.toml':
                 data = f'model = "{routes["gate"]}"\n'+data
+            require(f'model = "{routes["gate" if name.startswith("profiles") else "parent"]}"' in data
+                    and 'gpt-5.6' not in data,f'Model replacement no longer matches {name}. Update adapters.py')
+        if name=='AGENTS.md':
+            require('Use `shared-audit` for new audits' in data and 'Choose workers, reviewers and verifiers by role' in data,
+                    'Text replacement no longer matches AGENTS.md. Update adapters.py')
         path.write_text(data)
         entries[source]['sha256'] = digest(path.read_bytes())
     # Preserve the legacy engine's schema. Only replace example lines from
@@ -147,26 +152,44 @@ def upgrade(release, repo):
         original=checked(path).splitlines(keepends=True)
         examples=checked(release/'audit/core'/(name.upper()+'.md')).splitlines(keepends=True)
         for number in lines:
+            require(original[number-1].split(b':')[0]==examples[number-1].split(b':')[0],
+                    f'Example line {number} moved in {name}. Update the line numbers in adapters.py')
             original[number-1]=examples[number-1]
         path.write_bytes(b''.join(original))
         entries[source]['sha256']=digest(checked(path))
     spec.update(artifacts=list(entries.values()))
-    spec['version']='0.1.1-preview.2.h'+digest(json.dumps(spec,sort_keys=True).encode())[:16]
+    # A new toolchain alone must also be a new version, or installs would not update to it.
+    locks=[digest(checked(ROOT/'vendor/codex-setup'/name)) for name in ('component-lock.json','toolchain/package-lock.json')]
+    spec['version']='0.1.1-preview.2.h'+digest(json.dumps([spec,locks],sort_keys=True).encode())[:16]
     (repo/'candidate.json').write_text(json.dumps(spec))
 
 
 def codex_source(repo):
+    """Assemble the Codex setup. Its shared skills and roles exist only in the catalog."""
     repo.mkdir()
-    pin = json.loads((ROOT/'catalog/manifest.json').read_text())['pins']['codex-setup']
-    def git(*args):
-        return subprocess.check_output(['git','-C',ROOT.parent/'codex-setup',*args])
-    for raw in git('ls-tree','-rz','--name-only',pin,'lib','payload','release.json',
-                   'tests/core/lifecycle.test.mjs').split(b'\0'):
-        if raw:
-            rel = raw.decode()
-            path = repo/relative(rel)
-            path.parent.mkdir(parents=True,exist_ok=True)
-            path.write_bytes(git('show',pin+':'+rel))
+    source = ROOT/'vendor/codex-setup'
+    paths = [source/'release.json',source/'tests/core/lifecycle.test.mjs']
+    for name in ('lib','payload'):
+        paths.extend(p for p in (source/name).rglob('*') if p.is_symlink() or not p.is_dir())
+    for path in paths:
+        dest = repo/path.relative_to(source)
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_bytes(checked(path))
+    generated = {'skills/'+relative(row['codex']):render(row)[1]
+                 for row in json.loads(checked(ROOT/'catalog/manifest.json'))['files']}
+    generated.update({'agents/'+path.name:checked(path) for path in (ROOT/'catalog/roles/codex').iterdir()})
+    for name,data in generated.items():
+        dest = repo/'payload'/name
+        require(not os.path.lexists(dest),f'Edit {name} in catalog, not in vendor')
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_bytes(data)
+    spec = json.loads(checked(repo/'release.json'))
+    shipped = {str(p.relative_to(repo)) for p in (repo/'payload').rglob('*') if p.is_file()}
+    listed = {item['source'] for item in spec['artifacts']}
+    require(shipped==listed,f'Update vendor/codex-setup/release.json for {sorted(shipped^listed)}')
+    for item in spec['artifacts']:
+        item['sha256'] = digest(checked(repo/item['source']))
+    (repo/'release.json').write_text(json.dumps(spec,indent=2)+'\n')
 
 
 def rehearse(profile='balanced'):

@@ -3,7 +3,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
@@ -11,41 +10,22 @@ from bundle import ROOT, checked, digest, payload, relative, require
 from package_preview import stage
 from shared_runtime import materialize, fingerprint, provision
 
-SETUP=ROOT.parent/'codex-setup'
+SETUP=ROOT/'vendor/codex-setup'
 RUNTIME=('bin/bootstrap','bin/codex-setup','scripts/codex-setup.mjs','scripts/browser-smoke.mjs',
          'toolchain/package.json','toolchain/package-lock.json','component-lock.json',
          'lib/atomic.mjs','lib/config.mjs','lib/lifecycle.mjs','lib/release.mjs','lib/safety.mjs',
          'lib/toolchain-installer.mjs')
 
 
-def pinned_codex(name):
-    pin=json.loads(checked(ROOT/'catalog/manifest.json'))['pins']['codex-setup']
-    require(re.fullmatch('[0-9a-f]{40}',pin),'Expected a full Codex commit ID')
-    env={k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
-    env['GIT_NO_LAZY_FETCH']='1'
-    return subprocess.check_output(['git','--no-replace-objects','-C',SETUP,
-                                    'cat-file','blob',pin+':'+relative(name)],env=env)
+def codex_file(name):
+    return checked(SETUP/relative(name))
 
 
 def runtime_files():
-    files={key:pinned_codex(key) for key in RUNTIME}
-    overlay=json.loads(checked(ROOT/'catalog/runtime-overlay.json'))
-    require(set(overlay)=={'bin/bootstrap','component-lock.json','toolchain/package.json',
-                           'toolchain/package-lock.json'},'Unexpected runtime overlay inventory')
-    for key,row in overlay.items():
-        require(digest(files[key])==row['sha256'],'Runtime source drift: '+key)
-        lines=files[key].decode().splitlines(keepends=True)
-        limit=len(lines)
-        for start,end,body in reversed(row['changes']):
-            require(0<=start<=end<=limit,'Invalid or overlapping runtime overlay: '+key)
-            lines[start:end]=[body]
-            limit=start
-        files[key]=''.join(lines).encode()
-        require(digest(files[key])==row['codex_sha256'],'Runtime overlay drift: '+key)
-    return files
+    return {key:codex_file(key) for key in RUNTIME}
 
 
-def assemble(base,profile='balanced'):
+def assemble(base,profile='balanced',locked=True):
     stage(base,profile)
     repo=base/'codex'
     plan=json.loads(checked(base/'package.json'))
@@ -56,7 +36,7 @@ def assemble(base,profile='balanced'):
         files[key]=checked(repo/key)
         require(digest(files[key])==item['sha256'],'Payload mismatch')
     release=base/'agent-workflows/.local/releases'/plan['bundle']
-    require(fingerprint(files)==json.loads(checked(ROOT/'catalog/full.json'))[profile],
+    require(not locked or fingerprint(files)==json.loads(checked(ROOT/'catalog/full.json'))[profile],
             'Full installer differs from the reviewed runtime and payload')
     return files,release
 

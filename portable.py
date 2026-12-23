@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ import zipfile
 
 from adapters import candidate_digest,status_line
 from bundle import checked,describe,digest,relative,require,verify
+from install_handoff import commands,install as install_command,preflight
 from claude_switch import OLD,NEW,read,transition,optional,plugin_files,preview_cache,verify_cache,check_marker,preflight_cache,unrelated
 from shared_runtime import fingerprint,materialize,provision
 
@@ -36,13 +38,13 @@ def unpack():
     codex=tree('codex/')
     require(digest(describe(shared))==plan['lock']['bundle'],'Shared release mismatch')
     require(fingerprint(codex)==plan['full'],'Codex package mismatch')
-    codex['repair_launcher.mjs']=files['repair_launcher.mjs']
-    return plan,shared,codex,tree('claude/')
+    for name in ('repair_launcher.mjs','check_install.mjs'):
+        codex[name]=files[name]
+    return plan,shared,codex,tree('claude/'),tree('handoff/')
 
 
 def layout(home,files):
-    codex_home=Path(os.environ.get('CODEX_HOME') or home/'.codex')
-    require(codex_home.is_absolute(),'CODEX_HOME must be absolute')
+    codex_home=codex_root(home)
     state=codex_home/'.codex-setup/state.json'
     path=home/'.local/bin/codex'
     existing=os.path.lexists(state)
@@ -77,7 +79,7 @@ def main():
     use_claude=both or args.client=='claude'
     require(not args.migrate_managed_config or use_codex and action=='install','Invalid migration option')
     require(args.client!='shared' or action!='rollback','Shared versions are retained for rollback')
-    plan,shared,codex,plugin=unpack()
+    plan,shared,codex,plugin,handoff=unpack()
     print('Profile',plan['profile'],flush=True)
     lock=plan['lock']
     # A competing "both" operation must stop before provisioning either client.
@@ -86,18 +88,288 @@ def main():
         print('Shared runtime',release,flush=True)
         if use_codex:
             installed,launcher=layout(home,codex)
-            print('Codex launcher',launcher,'existing installation' if installed else 'new installation',flush=True)
+            outdated=installed and codex_state(home)['releaseManifestSha256']!=digest(codex['release.json'])
+            print('Codex launcher',launcher,'existing installation, to be updated' if outdated and action in ('plan','install')
+                  else 'existing installation' if installed else 'new installation',flush=True)
         if use_claude:
             print('Claude local marketplace',lock['claude'],flush=True)
-        if action=='plan':return
+        problems=[]
+        if use_codex and action in ('plan','install'):
+            require(not args.migrate_managed_config or not installed,'Config migration is only valid on initial install')
+            if outdated or not installed:
+                problems=codex_problems(home,codex,args.migrate_managed_config)
+        if action=='plan':
+            for problem in problems:
+                print('Before installing Codex:',problem,flush=True)
+            for client,used in (('codex',use_codex),('claude',use_claude)):
+                if used:
+                    manage_handoff(action,home,release,handoff,client)
+            return
+        require(not problems,'Codex needs attention first. Nothing was changed.\n'+'\n'.join(problems))
         if action=='install':
             release=provision(home,shared,lock['bundle'],apply=True)
-        else:
+        elif not action.endswith('-launcher'):
+            # An older codex-setup installation can need a launcher repair
+            # before anything from this package is installed.
+            require(os.path.lexists(release),'The version in this file is not installed for this user')
             verify(release)
         if use_codex:
-            manage_codex(action,home,codex,installed,args.migrate_managed_config)
+            run_client('codex',action,
+                       action=='rollback' and codex_already_undone(home,installed,outdated,release,handoff,json.loads(codex['release.json'])['version']),
+                       lambda:manage_codex(action,home,codex,installed,args.migrate_managed_config,outdated),
+                       lambda:manage_handoff(action,home,release,handoff,'codex'))
         if use_claude:
-            _manage_claude(action,home,release,plugin,lock['claude'],writer)
+            if action=='install':
+                retire_claude(home,release.parents[1],lock['claude'],writer)
+            run_client('claude',action,
+                       action=='rollback' and claude_already_undone(home,release.parents[1],lock['claude']),
+                       lambda:_manage_claude(action,home,release,plugin,lock['claude'],writer),
+                       lambda:manage_handoff(action,home,release,handoff,'claude'))
+
+
+TITLES={'claude':'Claude Code','codex':'Codex'}
+
+
+def run_client(client,action,nothing_to_undo,operate,handoff):
+    """Operate one client and then its /handoff command, so an interrupted rollback can be repeated."""
+    if action=='rollback' and nothing_to_undo:
+        print(f'Nothing to roll back for {TITLES[client]}. The version in this file is not installed or was already rolled back.',flush=True)
+    else:
+        operate()
+    if action in ('install','doctor','rollback'):
+        handoff()
+
+
+def codex_root(home):
+    path=Path(os.environ.get('CODEX_HOME') or home/'.codex')
+    require(path.is_absolute(),'CODEX_HOME must be absolute')
+    return path
+
+
+def codex_state(home):
+    return read(codex_root(home)/'.codex-setup/state.json')
+
+
+@contextmanager
+def codex_setup(home,files):
+    """Unpack the Codex installer and yield its directory, environment and toolchain root."""
+    codex_home=codex_root(home)
+    data=Path(os.environ.get('CODEX_SETUP_DATA_HOME') or
+              Path(os.environ.get('XDG_DATA_HOME') or home/'.local/share')/'codex-setup')
+    require(data.is_absolute() and data.resolve()==data,'Invalid toolchain root')
+    env=dict(os.environ,HOME=str(home),CODEX_HOME=str(codex_home),CODEX_SETUP_DATA_HOME=str(data))
+    for name in ('CODEX_SETUP_ROOT','CODEX_SETUP_NODE','CODEX_SETUP_TOOLCHAIN_ROOT'):
+        env.pop(name,None)
+    with tempfile.TemporaryDirectory() as tmp:
+        repo=Path(tmp).resolve()/'codex'
+        materialize(files,repo)
+        yield repo,env,data
+
+
+def codex_lock_problem(home):
+    lock=codex_root(home)/'.codex-setup/lifecycle.lock'
+    if os.path.lexists(lock):
+        return (f'Another Codex setup is running, or an earlier one was killed. If none is running, remove {lock} '
+                'and run the same command again.')
+
+
+def codex_problems(home,files,migrate):
+    """Explain what would stop an install or update before downloading anything."""
+    locked=codex_lock_problem(home)
+    if locked:
+        return [locked]
+    with codex_setup(home,files) as (repo,env,data):
+        node=data/'toolchains/current/node/bin/node'
+        node=node if node.is_file() else shutil.which('node')
+        result=node and subprocess.run([node,repo/'check_install.mjs',home,codex_root(home),data,str(migrate).lower()],
+                                       cwd=repo,env=env,capture_output=True,text=True)
+    if not result or result.returncode:
+        print('Existing Codex files could not be checked in advance. '
+              'Put a current Node on PATH to check them before the download.',flush=True)
+        return []
+    problems=[]
+    for row in json.loads(result.stdout):
+        path,message,remaining=row.get('path'),row['message'],row.get('remaining')
+        if row.get('launcher')=='repairable':
+            text=('Your codex command no longer starts the managed version, probably because Codex updated itself. '
+                  'Run this file with "repair-launcher codex" to restore it, then run install again.')
+        elif row.get('launcher')=='linked':
+            text=(f'{path} now links to another Codex. Remove that link and run this file with '
+                  '"repair-launcher codex" to restore the managed command, then run install again.')
+        elif row.get('settings'):
+            text=(f'{path} has managed settings that were changed. Set these back, then run install again: '
+                  +', '.join(row['settings']))
+        elif row.get('managed') and 'conflicts with' not in message:
+            text=f'{path} changed since it was installed. Restore the original, then run install again. ({message})'
+        elif message.startswith('unmanaged file blocks install'):
+            text=f'{path} already exists. Move it aside, then run install again.'
+        elif path and not remaining:
+            text=f'{path}: {message}. Change this, or add --migrate-managed-config to install to save and replace your values.'
+        elif path:
+            text=f'{path}: {remaining}. Change this, then run install again.'
+            if remaining!=message:
+                text+=' The other differences can be replaced with --migrate-managed-config.'
+        else:
+            text=message
+        problems.append(text)
+    return problems
+
+
+def codex_already_undone(home,installed,outdated,release,files,version):
+    """Decide whether a rollback has nothing left to do. Stop if this looks like the wrong file or directory."""
+    if not installed:
+        require(not os.path.lexists(home/'.local/bin/codex-read-policy'),
+                f'Codex is installed for this user, but not in {codex_root(home)}. '
+                'Set CODEX_HOME to the directory used at installation')
+        return True
+    if outdated:
+        name=HANDOFF['codex'][0]
+        row=handoff_record(release.parents[1]).get(name)
+        setup=codex_root(home)/'.codex-setup'
+        def led_here(state):
+            """Rolling back this version is what made the current one active again."""
+            undone=optional(setup/'backups'/state['lastTransaction']/'transaction.json')
+            return (undone.get('previousState') or {}).get('lastTransaction')==codex_state(home)['lastTransaction']
+        past=[read(path) for path in setup.glob('state.rolled-back-*.json')]
+        require(any(state['version']==version and led_here(state) for state in past) and (not row or row['ours'][-1]==digest(commands(home,release,files)[home/name])),
+                'A different version of the Codex setup is installed. Use the file that installed it')
+        return True
+    return False
+
+
+def claude_already_undone(home,local,sha):
+    if optional(local/f'claude-{sha}.json').get('phase')!='inactive':
+        return False
+    require(not optional(home/'.claude/settings.json').get('enabledPlugins',{}).get(NEW),
+            'A different version of the Claude Code setup is active. Use the file that installed it')
+    return True
+
+
+WRITER='.agents/skills/handoff/scripts/pause.py'
+HANDOFF={'claude':('.claude/skills/handoff/SKILL.md',),
+         'codex':('.agents/skills/handoff/SKILL.md','.agents/skills/handoff/agents/openai.yaml')}
+
+
+def manage_handoff(action,home,release,files,client):
+    """Manage one client's /handoff command. Report problems without failing the client."""
+    try:
+        message=handoff_step(action,home,release,files,client)
+    except (OSError,ValueError) as error:
+        message=f'{error}. {TITLES[client]} itself is not affected.'
+    print(f'/handoff for {TITLES[client]}: {message}',flush=True)
+
+
+def handoff_step(action,home,release,files,client):
+    everything=commands(home,release,files)
+    targets={home/name:everything[home/name] for name in (WRITER,*HANDOFF[client])}
+    local=release.parents[1]
+    state=local/'handoff.json'
+    if action=='doctor':
+        record=handoff_record(local)
+        if not any(name in record for name in HANDOFF[client]):
+            return 'not installed by this setup'
+        # The shared writer can come from another client's newer or older release.
+        broken=[str(path) for path,data in targets.items() if not path.is_file() or digest(path.read_bytes())
+                not in (digest(data),*record.get(path.relative_to(home).as_posix(),{}).get('ours',()))]
+        if broken:
+            return f'damaged or missing: {", ".join(broken)}. Move any changed file aside and run install again.'
+        return 'ready'
+    with handoff_lock(local) if action!='plan' else nullcontext():
+        # Each row lists the digests this installer wrote and the digest of the
+        # recognized copy it replaced, if there was one.
+        record=handoff_record(local)
+        if action=='rollback':
+            kept=[undo_command(home,name,record,state) for name in HANDOFF[client]]
+            # Keep the shared writer while another client's installed command needs
+            # it. Afterwards restore the copy it replaced, or remove it if unused.
+            shared=any(name in record for names in HANDOFF.values() for name in names)
+            if WRITER in record and not shared and (record[WRITER]['replaced'] or not any(
+                    path!=home/WRITER and os.path.lexists(path) and WRITER.encode() in path.read_bytes()
+                    for path in everything)):
+                kept.append(undo_command(home,WRITER,record,state))
+            kept=[path for path in kept if path]
+            return f'kept {", ".join(kept)}, changed since installation' if kept else 'rolled back'
+        known=json.loads(files['known.json'])
+        for name,row in record.items():
+            known[name]=[*known.get(name,[]),*row['ours']]
+        try:
+            pending=preflight(home,targets,known,True,report=lambda *_:None)
+        except ValueError as error:
+            return (f'not installed. {error}. This setup never replaces your own files. '
+                    'Move it aside and run install again to use the supplied command.')
+        if action=='plan':
+            return 'will be installed' if pending else 'already installed'
+        for path,data,prior in pending:
+            name=path.relative_to(home).as_posix()
+            row=record.setdefault(name,dict(ours=[],replaced=None))
+            if prior is not None and digest(prior) not in row['ours']:
+                row['replaced']=digest(prior)
+            row['ours'].append(digest(data))
+            # Save intent first. Rollback compares digests, so a crash on either side is safe.
+            save_state(state,record)
+            install_command(home,path,data,prior)
+        return 'ready'
+
+
+def handoff_record(local):
+    path=local/'handoff.json'
+    try:
+        data=optional(path)
+        valid=all(isinstance(row['ours'],list) and row['ours'] and (row['replaced'] is None or isinstance(row['replaced'],str))
+                  for row in data.values())
+    except (AttributeError,KeyError,TypeError,ValueError):
+        valid=False
+    require(valid,f'{path} is damaged. Move it aside')
+    return data
+
+
+@contextmanager
+def handoff_lock(local):
+    fd=os.open(local,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def save_state(path,data):
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged=Path(tmp)/'state'
+        staged.write_text(json.dumps(data,sort_keys=True,indent=2)+'\n')
+        os.replace(staged,path)
+
+
+def undo_command(home,name,record,state):
+    """Remove our file and put back the copy it replaced. Return the path if the user changed it."""
+    row=record.get(name)
+    if not row:
+        return None
+    path=home/name
+    require(path.resolve()==path,f'Linked command path: {path}')
+    kept=os.path.lexists(path)
+    if path.is_file() and digest(path.read_bytes()) in row['ours']:
+        path.unlink()
+        kept=False
+    for backup in path.parent.glob('.handoff-backup-*/previous'):
+        sha=digest(checked(backup))
+        if sha==row['replaced'] and not os.path.lexists(path):
+            os.link(backup,path)
+        elif sha not in row['ours'] and not (os.path.lexists(path) and os.path.samefile(backup,path)):
+            continue
+        backup.unlink()
+        backup.parent.rmdir()
+    restored=os.path.lexists(path) and digest(path.read_bytes())==row['replaced']
+    del record[name]
+    save_state(state,record)
+    for parent in path.parents:
+        # Remove directories up to the skill itself, and only when empty.
+        if not parent.is_dir() or any(parent.iterdir()):
+            break
+        parent.rmdir()
+        if parent.name=='handoff':
+            break
+    return str(path) if kept and not restored else None
 
 
 SILENT_STATUS=dict(type='command',command='cat >/dev/null',refreshInterval=5)
@@ -302,13 +574,22 @@ def _manage_claude(action,home,release,plugin,sha,writer):
         record=dict(history)
         if not prior:
             record.pop('switchFrom',None)
+        edited='context.mjs" sample' in str((status or {}).get('command'))
+        if (action=='rollback' or resume) and not edited:
+            # The wrapper is not in place, or the user has since replaced or removed
+            # the whole status line. Continue from what is there now.
+            record['generated']=status is None
+            record['wrapperHash']=checksum(status_line(release,status if status is not None else SILENT_STATUS))
+            resume=True
         if checksum(status)==record['wrapperHash']:
             require(isinstance(status,dict) and isinstance(status.get('command'),str),'Expected status wrapper')
             tail=status['command'].partition(' sample | (\n')[2]
             wrapper=status_line(release,{**status,'command':tail[:-2]})
             require(wrapper==status,'Status wrapper mismatch')
         else:
-            require(resume and record['generated']==(status is None),'Status line changed after installation')
+            require(resume and record['generated']==(status is None),
+                    'The installed status line was edited. Undo that edit, or replace the whole status line with your own'
+                    if edited else 'The status line was replaced after installation. Roll back to keep yours, then install again')
             wrapper=status_line(release,status if status is not None else SILENT_STATUS)
             require(checksum(wrapper)==record['wrapperHash'],'Status line changed during installation')
         require(not record['generated'] or wrapper==status_line(release,SILENT_STATUS),
@@ -366,40 +647,59 @@ def _manage_claude(action,home,release,plugin,sha,writer):
     print('Claude',action,'complete')
 
 
-def manage_codex(action,home,files,installed,migrate):
-    codex_home=Path(os.environ.get('CODEX_HOME') or home/'.codex')
-    data=Path(os.environ.get('CODEX_SETUP_DATA_HOME') or
-              Path(os.environ.get('XDG_DATA_HOME') or home/'.local/share')/'codex-setup')
-    require(data.is_absolute() and data.resolve()==data,'Invalid toolchain root')
+def retire_claude(home,local,sha,writer):
+    """Undo an older release of this setup so the new one can take its place."""
+    enabled=optional(home/'.claude/settings.json').get('enabledPlugins',{}).get(NEW)
+    source=optional(home/'.claude/plugins/known_marketplaces.json').get('workflow-preview',{}).get('source',{})
+    active=Path(source.get('path','')).name
+    record=optional(local/f'claude-{active}.json') if re.fullmatch('[a-f0-9]{64}',active) else {}
+    # An interrupted switch may have disabled the plugin already. Finish undoing it.
+    if active!=sha and (record.get('phase')=='active' and enabled or record.get('phase') in ('installing','rolling-back')):
+        check_record(record,active)
+        _manage_claude('rollback',home,local/'releases'/record['release'],{},active,writer)
+
+
+def finish(args,**options):
+    """Run a step that must not stop halfway. Ctrl-C and closing the terminal do not reach it."""
+    previous=signal.signal(signal.SIGINT,signal.SIG_IGN)
+    try:
+        subprocess.run(args,check=True,start_new_session=True,**options)
+    finally:
+        signal.signal(signal.SIGINT,previous)
+
+
+def manage_codex(action,home,files,installed,migrate,outdated=False):
     require(not migrate or not installed,'Config migration is only valid on initial install')
-    if installed:
-        state=read(codex_home/'.codex-setup/state.json')
-        require(state['releaseManifestSha256']==digest(files['release.json']),
-                'Use the matching installer for the installed Codex release')
-    else:
-        require(action=='install','No managed installation')
-    env=dict(os.environ,HOME=str(home),CODEX_HOME=str(codex_home),CODEX_SETUP_DATA_HOME=str(data))
-    for name in ('CODEX_SETUP_ROOT','CODEX_SETUP_NODE','CODEX_SETUP_TOOLCHAIN_ROOT'):
-        env.pop(name,None)
-    with tempfile.TemporaryDirectory() as tmp:
-        repo=Path(tmp).resolve()/'codex'
-        materialize(files,repo)
+    require(installed or action=='install','No managed installation')
+    require(not outdated or action!='doctor','Use the matching installer for the installed Codex release, '
+            'or run install to update it')
+    with codex_setup(home,files) as (repo,env,data):
         def run(*args):
             subprocess.run(args,cwd=repo,env=env,check=True)
+        def change(*args):
+            finish(args,cwd=repo,env=env)
         setup=repo/'bin/codex-setup'
         current=data/'toolchains/current'
         if action.endswith('-launcher'):
-            run(current/'node/bin/node',repo/'repair_launcher.mjs',action,home,codex_home,data)
+            run(current/'node/bin/node',repo/'repair_launcher.mjs',action,home,codex_root(home),data)
             return
-        if action=='install' and not installed:
-            if not os.path.lexists(current):
+        if action=='install' and (outdated or not installed):
+            # A toolchain is named after the lock files it was built from.
+            name=f'-c{digest(files["component-lock.json"])[:12]}-p{digest(files["toolchain/package-lock.json"])[:12]}'
+            if not os.path.lexists(current) or not os.readlink(current).endswith(name):
                 run(repo/'bin/bootstrap')
+        if action=='install' and outdated:
+            # An update that fails after taking its lock puts the previous toolchain back. A dry run would not.
+            change(setup,'update')
+        elif action=='install' and not installed:
             flags=['--migrate-managed-config'] if migrate else []
             run(setup,'install','--dry-run',*flags)
-            run(setup,'install',*flags)
+            change(setup,'install',*flags)
         if action=='rollback':
+            locked=codex_lock_problem(home)
+            require(not locked,locked)
             run(setup,'rollback','--dry-run')
-            run(setup,'rollback')
+            change(setup,'rollback')
         else:
             run(setup,'doctor')
 

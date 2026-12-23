@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-21",
+  "components": {
+    "node": {
+      "version": "22.24.0",
+      "base_url": "https://nodejs.org/dist/v22.24.0",
+      "artifacts": {
+        "darwin-arm64": {
+          "file": "node-v22.24.0-darwin-arm64.tar.gz",
+          "sha256": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b"
+        },
+        "linux-x64": {
+          "file": "node-v22.24.0-linux-x64.tar.gz",
+          "sha256": "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463"
+        }
+      }
+    },
+    "codex": {
+      "package": "@openai/codex",
+      "version": "0.179.0",
+      "integrity": "sha512-lLH1ba5CW1xIqlyMLUttVB/zL+TZ+z+2BpBIJ0aczOooIhiNA+XgDpPiG9PMh4XwKAxFBwl5bPeyoiICYVRtgA=="
+    },
+    "playwright_mcp": {
+      "package": "@playwright/mcp",
+      "version": "0.0.88",
+      "integrity": "sha512-NvUihuqaANa3zfMz3wS5NmbqfgH+ZPEYOkdydz6fIeQaKXgzIZrxEE9tSjUl3JPeuLVwbo0s5LLPWPEDGjz3qQ==",
+      "browser": "chromium"
+    },
+    "superpowers": {
+      "version": "6.3.0",
+      "commit": "b36e0829c6d0140e93cfef2ca599b1b07d4a7797",
+      "archive": "https://github.com/obra/superpowers/archive/b36e0829c6d0140e93cfef2ca599b1b07d4a7797.tar.gz",
+      "sha256": "7c3ae7db406f8d92cf55329aa9e9a41e53f6cef00bdb68e1325713be97ef5d7c",
+      "license": "MIT",
+      "enable_upstream_skills": [
+        "brainstorming",
+        "writing-plans",
+        "verification-before-completion",
+        "dispatching-parallel-agents",
+        "receiving-code-review"
+      ],
+      "adapt_before_enable": [
+        "subagent-driven-development",
+        "using-git-worktrees",
+        "executing-plans",
+        "finishing-a-development-branch"
+      ],
+      "disabled_conflicts": [
+        "test-driven-development",
+        "systematic-debugging",
+        "requesting-code-review",
+        "writing-skills",
+        "using-superpowers"
+      ]
+    }
+  }
+}

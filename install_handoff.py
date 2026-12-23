@@ -9,20 +9,19 @@ import tomllib
 
 from bundle import ROOT,checked,digest,require,verify
 
+SOURCES=('SKILL.md','scripts/pause.py','agents/openai.yaml')
 
-def commands(home):
-    lock=json.loads(checked(ROOT/'catalog/candidates.json'))['balanced']
-    release=verify(home/'.local/share/agent-workflows/.local/releases'/lock['bundle'])
+
+def commands(home,release,files):
+    """Render every command for a shared release. `files` holds the skills/handoff sources."""
     helper=release/'handoff.py'
-    require(checked(helper)==checked(ROOT/'handoff.py'),'Handoff helper differs from checkout')
-    skill=ROOT/'skills/handoff'
-    template=checked(skill/'SKILL.md').decode()
+    template=files['SKILL.md'].decode()
     marker='Use the helper from the installed worktree-handoff skill.'
     require(template.count(marker)==1,'Missing handoff helper instruction')
     path='$HOME/'+str(helper.relative_to(home))
     text=template.replace(marker,f'Use `"{path}"` as HELPER.')
     script=home/'.agents/skills/handoff/scripts/pause.py'
-    pause=checked(skill/'scripts/pause.py').replace(b'@BUNDLE@',release.name.encode())
+    pause=files['scripts/pause.py'].replace(b'@BUNDLE@',release.name.encode())
     text=text.replace('PAUSE_SCRIPT', '"$HOME/.agents/skills/handoff/scripts/pause.py"')
     header,body=text.split('\n---\n',1)
     description=next(line.removeprefix('description: ') for line in header.splitlines()
@@ -32,7 +31,7 @@ def commands(home):
     return {
         script:pause,
         home/'.agents/skills/handoff/SKILL.md':text.encode(),
-        home/'.agents/skills/handoff/agents/openai.yaml':checked(skill/'agents/openai.yaml'),
+        home/'.agents/skills/handoff/agents/openai.yaml':files['agents/openai.yaml'],
         home/'.claude/skills/handoff/SKILL.md':(header+'\ndisable-model-invocation: true\n---\n'+body).encode(),
         home/'.gemini/commands/handoff.toml':gemini.encode(),
     }
@@ -102,11 +101,26 @@ def main():
     parser.add_argument('action',choices=['plan','install','upgrade','check'])
     args=parser.parse_args()
     home=Path.home().resolve(strict=True)
-    targets=commands(home)
-    require(not os.path.lexists(home/'.claude/commands/handoff.md'),
-            'Existing Claude /handoff command')
-    # Reviewed outputs from dab241f and 9722edb, scoped to each destination.
+    lock=json.loads(checked(ROOT/'catalog/candidates.json'))['balanced']
+    release=verify(home/'.local/share/agent-workflows/.local/releases'/lock['bundle'])
+    require(checked(release/'handoff.py')==checked(ROOT/'handoff.py'),'Handoff helper differs from checkout')
+    skill=ROOT/'skills/handoff'
+    targets=commands(home,release,{name:checked(skill/name) for name in SOURCES})
     known=json.loads(checked(ROOT/'catalog/handoff-commands.json'))
+    pending=preflight(home,targets,known,args.action in ('plan','upgrade'))
+    if args.action=='check':
+        require(not pending,'Handoff command installation incomplete')
+    elif args.action in ('install','upgrade'):
+        for path,data,prior in pending:
+            install(home,path,data,prior)
+            print('Installed',path)
+
+
+def preflight(home,targets,known,replace,report=print):
+    """List the writes still needed. Raise before any write if a file is not ours."""
+    require(home/'.claude/skills/handoff/SKILL.md' not in targets
+            or not os.path.lexists(home/'.claude/commands/handoff.md'),
+            'Existing Claude /handoff command')
     pending=[]
     for path,data in targets.items():
         require(path.resolve()==path,f'Linked command path: {path}')
@@ -116,23 +130,18 @@ def main():
             require(not os.path.lexists(parent) or parent.is_dir(),f'Obstructed path: {parent}')
         if not os.path.lexists(path):
             pending.append((path,data,None))
-            print('Missing',path)
+            report('Missing',path)
             continue
         current=checked(path)
         if current==data:
-            print('Verified',path)
+            report('Verified',path)
             continue
-        require(args.action in ('plan','upgrade') and path.lstat().st_nlink==1 and
+        require(replace and path.lstat().st_nlink==1 and
                 digest(current) in known.get(str(path.relative_to(home)),[]),
                 f'Existing command differs: {path}')
         pending.append((path,data,current))
-        print('Upgrade available',path)
-    if args.action=='check':
-        require(not pending,'Handoff command installation incomplete')
-    elif args.action in ('install','upgrade'):
-        for path,data,prior in pending:
-            install(home,path,data,prior)
-            print('Installed',path)
+        report('Upgrade available',path)
+    return pending
 
 
 if __name__=='__main__':

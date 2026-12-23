@@ -8,8 +8,10 @@ from pathlib import Path
 from adapters import marketplace, status_line, check_candidate
 from bundle import ROOT, build, digest, payload, require, verify
 from discovery import probe
-from claude_integration import UPSTREAM
 
+
+# Version 0.1.4 in the archived setup repository. Its adapted copy is in vendor/.
+UPSTREAM='416770aa9ad91b38b04d119e40fc21dc4fb9bd1a'
 
 # The new review workflow changes the schemas, prompt and tests. Preserve
 # their pinned upstream identities and verify the new bytes via the locked

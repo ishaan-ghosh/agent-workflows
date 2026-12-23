@@ -1,26 +1,66 @@
 # Agent workflows
 
-See the [shared workflow preview](catalog/README.md) for model profiles, Claude handoffs at 30% context used, Codex continuation and isolated installer checks. The preview is local. Selecting a build leaves your installed clients unchanged.
+One setup for Claude Code and Codex: the same engineering skills, shared audit, handoffs and model routing in both clients. This repository replaces [claude-code-setup](https://github.com/ishaan-ghosh/claude-code-setup) and [codex-setup](https://github.com/ishaan-ghosh/codex-setup).
 
-## What each machine needs
+## Install
 
-Once installed, both clients can use the shared workflows from any project. There is no need to clone this repository into each project or keep the development checkout open.
+You need Python 3.11+ and Git. Claude Code also needs its CLI and Node on PATH. Codex supports x64 Linux and Apple Silicon macOS, and downloads its own CLI, Node and Chromium.
+
+Download `setup.pyz` and `setup.pyz.sha256` from the [latest release](https://github.com/ishaan-ghosh/agent-workflows/releases/latest) into the same directory. Check the file, preview the changes, then install:
+
+```sh
+sha256sum -c setup.pyz.sha256   # macOS: shasum -a 256 -c setup.pyz.sha256
+python3 -I setup.pyz plan both
+python3 -I setup.pyz install both
+```
+
+Use `claude` or `codex` in place of `both` for one client. Close open sessions of that client first and start a new one afterwards. For Codex, `~/.local/bin` must be on your PATH.
+
+Keep `setup.pyz`. `doctor` checks an installation and `rollback` undoes it, and both need the file that installed it.
+
+You get:
+
+- The shared skills, read-only reviewers and workers, and the `shared-audit` and `worktree-handoff` workflows.
+- `/handoff` in Claude Code and `$handoff` in Codex. If you already have your own handoff command, yours is kept.
+- Model routing from the Balanced profile. Claude uses Opus for planning, complex work and final checks, Sonnet for routine work and first reviews, and Haiku for lookups. Codex uses Astra for planning, reviews and verification, Sol for implementation and research, and Luna for lookups.
+
+### Update
+
+Download the new `setup.pyz` and run `plan`, then `install`, as above. It replaces an older version of this setup, the `dev-setup` plugin from claude-code-setup, or a Codex installation from codex-setup. Rolling back afterwards returns Codex to the version you had before the update. Claude Code returns to the plugin and status line you had before this setup. Keep the older `setup.pyz` as well. You need it to roll back further, and `install codex` with it restores the `$handoff` command of that version.
+
+An update stops without changing anything if a Codex file or setting it manages was changed, for example if you picked another default model. `plan` lists what to put back. If it says your `codex` command no longer starts the managed version, run `python3 -I setup.pyz repair-launcher codex` first. That puts `codex` back on the version this setup pins.
+
+If you chose another Claude Code status line command since the install, or removed it, updating and rolling back keep your choice.
+
+To remove the setup from Claude Code, use `rollback`, not `/plugin`. If you disabled the plugin there, enable it again before updating or rolling back.
+
+### If you already use Codex
+
+With Node on PATH, `plan` lists what blocks the install, using the installer's own checks. Nothing is changed or downloaded until these are resolved. Without Node, the same checks run after the download.
+
+- **An existing `AGENTS.md`, agent or skill with the same name:** move it aside, for example `mv ~/.codex/AGENTS.md ~/.codex/AGENTS.personal.md`. The setup manages its own copy, so keep personal rules in your projects' `AGENTS.md` files.
+- **Different values in `config.toml`:** change them, or run `python3 -I setup.pyz install codex --migrate-managed-config` to save your values and replace them. The flag covers simple settings. `plan` names any others, such as an existing Playwright server, for you to change by hand.
+
+You can install `claude` on its own in the meantime.
+
+[Installer details](#installer-details) covers existing configurations, launchers and recovery.
+
+## What stays on your machine
 
 | Location | Purpose |
 |---|---|
 | `~/.local/share/agent-workflows/` | Installed helper versions, local Claude marketplace and ignored private handoff index. Keep this directory. Its local Git root supports the handoff index. |
 | `~/.agents/skills/` and `$CODEX_HOME/agents/` | Codex skills and role definitions. The full installation also manages configuration, hooks and a launcher. |
 | Claude Code user settings and plugin cache | Plugin selection, hooks, agent definitions and the wrapped status line. |
-| Source checkout and sibling setup repositories | Build, evaluate, update and roll back packages. The checkout may also contain unpublished changes and local evidence. |
 
-A new user needs the shared runtime and the adapter for each client they use. Cloning this repository alone activates neither client. Current source builds read pinned Git objects from sibling claude-code-setup and codex-setup checkouts. See [installation and rollback](catalog/README.md) for the local preview. The portable installer is available as a local build. It has not been published. Models can follow newer family aliases independently of the installed workflow version.
+You do not need a clone of this repository to use the setup. Models follow newer family aliases for Claude. Codex models are fixed in `profiles.json`.
 
 ## Pause for a handoff
 
-With the Balanced shared runtime installed, run `python3 -B install_handoff.py plan`,
-then `python3 -B install_handoff.py install` and `python3 -B install_handoff.py check`
-from this checkout. This optional personal command is separate from the portable
-installer. It writes a Codex skill under `~/.agents/skills/handoff/`, a Claude
+The installer adds the command for the clients you select. To add it for Gemini CLI
+as well, install the Balanced shared runtime, then run `python3 -B install_handoff.py plan`,
+`python3 -B install_handoff.py install` and `python3 -B install_handoff.py check`
+from a checkout. That command writes a Codex skill under `~/.agents/skills/handoff/`, a Claude
 Code skill under `~/.claude/skills/handoff/` and a Gemini CLI command at
 `~/.gemini/commands/handoff.toml`. Existing conflicting files stop installation.
 Keep the referenced shared release available for the command and older handoffs.
@@ -61,33 +101,30 @@ the previous note and keeps the failed attempt as `attempt.md`. After a conflict
 or interruption, inspect the note and the recovery directory before retrying.
 A competing edit may be in either place.
 
-## Portable installer preview
+## Installer details
 
-For a source build, place full clones of [claude-code-setup](https://github.com/ishaan-ghosh/claude-code-setup) and [codex-setup](https://github.com/ishaan-ghosh/codex-setup) beside this checkout. Fetch tags and history so Git can resolve the revisions in `catalog/manifest.json` and `claude_integration.py`. The Codex runtime uses four reviewed changes in `catalog/runtime-overlay.json`. The build checks the source and resulting hashes and reads third-party notices from the pinned revision. Local edits in the sibling checkouts are unnecessary.
-
-A maintainer runs `python3 -B portable_build.py --profile balanced` with the pinned sibling repositories. This produces a single Python zip application under ignored `.local/installers/`. The recipient needs only the reviewed installer, Python 3.11+, Git, and prerequisites for the selected client. Confirm its SHA-256 against a trusted release digest before executing it. The embedded inventory checks consistency only.
-
-Use the actual path in place of `setup.pyz`. Choose `claude`, `codex`, `shared` or `both`. For example, for both clients run
-
-```sh
-python3 -I setup.pyz plan both
-python3 -I setup.pyz install both
-python3 -I setup.pyz doctor both
-```
+Choose `claude`, `codex`, `shared` or `both` for `plan`, `install`, `doctor` and `rollback`. Confirm the SHA-256 against the release before executing the file. The embedded inventory checks consistency only.
 
 The plan reports destinations and launcher selection. Installation prepares the shared runtime, then Codex, then Claude. They are separate operations. If one stops, check each client separately. Repeating an install verifies an existing matching release. Keep the matching installer and use `python3 -I setup.pyz rollback claude` or `python3 -I setup.pyz rollback codex` for installs made by this package. The shared runtime and previous releases remain available. A Claude activation made by the older checkout script still uses that script for rollback.
 
-- Claude needs the native CLI and Node on PATH. The package preserves an existing command status line or adds a silent context sampler if absent. Rollback disables the local preview, restores the previous selection and restores or removes the wrapper. Retry an interrupted switch with the matching installer using `install claude` to finish or `rollback claude` to restore the previous selection. After rollback you can change your status command and reinstall. To switch profiles, roll back with the original package before installing the new one. Until activation finishes, cancelling a profile switch restores the previous marketplace. Rolling back a completed installation leaves the inactive marketplace registered. Recovery checks the saved profile paths and cached files before reusing them. If unrelated registration or cache changes are detected, the installer stops. Keep your previous installer for older releases.
+- Claude needs the native CLI and Node on PATH. The package preserves an existing command status line or adds a silent context sampler if absent. Rollback disables the local preview, restores the previous selection and restores or removes the wrapper. A status line you replaced yourself is kept. An edit inside the wrapper stops the rollback. Retry an interrupted switch with the matching installer using `install claude` to finish or `rollback claude` to restore the previous selection. To change your status command while the setup is active, replace it, then roll back and install again. Installing a different version or profile first rolls back the active one made by this package. Until activation finishes, cancelling a profile switch restores the previous marketplace. Rolling back a completed installation leaves the inactive marketplace registered. Recovery checks the saved profile paths and cached files before reusing them. If unrelated registration or cache changes are detected, the installer stops. Keep your previous installer for older releases.
   - Run one Claude install or rollback at a time per home directory, including when using `both`. If another setup is running, wait for it to finish and retry. Older installers and manual Claude commands do not participate in this lock.
   - Both activation routes check the destination cache before changing registration. For a missing version, the nearest existing directory must allow creation. During cancellation, an unexpected `.orphaned_at` in the outgoing cache blocks Claude from overwriting it. Inspect and preserve the entry before retrying.
   - A profile switch can replace an inactive marketplace that the installer recognizes as its own. While the first install is pending, including after an interruption, avoid manually registering `workflow-preview` at the exact directory generated by the installer. Automatic recovery cannot distinguish that manual registration from a successful installer write and may redirect it during a later profile switch.
 - Codex uses the full pinned setup. A new machine downloads Node, npm dependencies and Chromium during bootstrap. Existing configuration conflicts stop installation. Review the affected paths before opting into `--migrate-managed-config` on the first installation. Keep CODEX_HOME stable.
 - If a fresh installation already has `~/.local/bin/codex`, the package leaves that entry under its original owner and installs the managed command as `~/.local/bin/codex-managed`. Existing managed setups keep their original launcher name.
-- For a previously migrated installation, `python3 -I setup.pyz check-launcher codex` checks the exact release, original saved symlink and the rest of the managed installation. Only if that check succeeds and replacement is intended, `python3 -I setup.pyz repair-launcher codex` restores the recorded wrapper under the lifecycle lock and runs doctor. This does not disable the standalone updater. A different symlink or additional drift stops recovery.
+- `python3 -I setup.pyz check-launcher codex` checks the recorded launcher and the rest of the managed installation, including one made by an older version. The launcher can be repaired if it is missing or the original saved symlink is back. If the check says so and replacement is intended, `python3 -I setup.pyz repair-launcher codex` restores the recorded wrapper under the lifecycle lock and runs doctor. This does not disable the standalone updater. A different symlink or additional drift stops recovery.
 
-## Release checks
+## Maintaining
 
-Run `node --test` and `python3 -B -m unittest -q` from the checkout. Set `CHECK_LOCAL_PINS=1` when the sibling setup repositories and both CLIs are available. The [catalog](catalog/README.md) lists additional integration checks. Historical benchmarks, private project pins and held-out probes stay local. The published tests use synthetic inputs and public setup revisions.
+Everything the build reads is in this repository. `catalog` holds the shared skills and roles, `vendor/claude-code-setup` the Claude hooks, agents and policy, and `vendor/codex-setup` the Codex installer, configuration and pinned toolchain. Edit them here. The old repositories are kept for their history.
+
+1. Make the change. Shared skills live in `catalog/source`. If a file also has an entry in `catalog/overlays`, check its Codex version, because overlays replace fixed line numbers. The Claude agents, hooks and policy ship from `vendor/claude-code-setup`, and the Codex roles from `catalog/roles/codex`. `claude_integration.py`, `adapters.py` and `routing.py` adjust some of this text during the build, including the whole critique section of the Claude `adversarial-reviewer`, so check them if an edit does not appear.
+2. Run `python3 -B candidate_lock.py --write` and review `git diff`. The locks cover the skills, roles, hooks, configuration and pinned toolchain, and a build stops if any of them differs. They do not cover the installer's own Python code or the `/handoff` files.
+3. Run `node --test` and `python3 -B -m unittest -q`. With a local Codex toolchain, `TEST_COPY_TOOLCHAIN=1` adds the full Codex install, update, launcher repair and rollback tests.
+4. Run `python3 -B portable_build.py --profile balanced`. It writes one installer under ignored `.local/installers/`. Copy it to `setup.pyz`, run `sha256sum setup.pyz > setup.pyz.sha256` and attach both to a GitHub release.
+
+Set `CHECK_LOCAL_PINS=1` to also compare the shared skills with their original commits and rehearse upgrades from old plugin versions. Those two checks need full clones of the old repositories beside this checkout. The [catalog](catalog/README.md) lists additional integration checks. Historical benchmarks, private project pins and held-out probes stay local. The published tests use synthetic inputs and public setup revisions.
 
 ## License
 

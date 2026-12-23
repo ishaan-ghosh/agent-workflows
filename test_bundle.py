@@ -21,7 +21,7 @@ class PackageTests(unittest.TestCase):
         self.files=payload()
         self.first=build(self.files,self.root)
 
-    @unittest.skipUnless(os.environ.get('CHECK_LOCAL_PINS'),'requires pinned sibling repositories')
+    @unittest.skipUnless(os.environ.get('CHECK_LOCAL_PINS'),'requires clones of the archived setup repositories')
     def test_upgrade_inputs(self):
         from claude_upgrade import fixture
         for upstream in (False,True):
@@ -34,7 +34,7 @@ class PackageTests(unittest.TestCase):
                     subprocess.run(['node',ROOT/'audit_upgrade.fixture.mjs',phase,engine],
                                    cwd=market,check=True,env={'HOME':str(market),'PATH':os.environ['PATH']})
 
-    @unittest.skipUnless(os.environ.get('CHECK_LOCAL_PINS'),'requires pinned sibling repositories')
+    @unittest.skipUnless(os.environ.get('CHECK_LOCAL_PINS'),'requires clones of the archived setup repositories')
     def test_native_sources(self):
         manifest=json.loads((CAT/'manifest.json').read_text())
         for client,repo,prefix,skip in [('claude','claude-code-setup','skills/','audit-flow/'),
@@ -62,7 +62,6 @@ class PackageTests(unittest.TestCase):
         plans=self.files['claude/skills/writing-plans/SKILL.md']
         self.assertEqual(plans.count(b'with `model: "opus"` on the whole branch'),2)
 
-    @unittest.skipUnless(os.environ.get('CHECK_LOCAL_PINS'),'requires pinned setup')
     def test_adapter_lock(self):
         from adapters import marketplace, codex_source, upgrade, check_candidate
         market=self.root/'market'
@@ -79,7 +78,6 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'source drift'):
             check_candidate(self.first,'codex',repo)
 
-    @unittest.skipUnless(os.environ.get('CHECK_LOCAL_PINS'),'requires pinned setup')
     def test_upstream_claude(self):
         from adapters import marketplace
         marketplace(self.first,self.root/'market')
@@ -133,7 +131,6 @@ class PackageTests(unittest.TestCase):
             self.assertIn('--stage final-diff',prompt)
         self.assertIn(b'critique of the initial review',self.files['codex/agents/audit_verifier.toml'])
 
-    @unittest.skipUnless(os.environ.get('CHECK_LOCAL_PINS'),'requires pinned setup')
     def test_marketplace_hooks(self):
         from adapters import marketplace
         marketplace(self.first,self.root/'market')

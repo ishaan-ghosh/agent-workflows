@@ -181,22 +181,27 @@ class ClaudeRecovery(unittest.TestCase):
         self.assertTrue(read(self.settings)['enabledPlugins'][OLD])
         self.assertEqual(read(self.settings)['statusLine']['command'],'cat')
 
-    def test_rollback_after_activation_requires_exact_original_command(self):
-        self.seed_previous()
-        self.stop='install'
-        with self.assertRaises(KeyboardInterrupt):
-            self.invoke('install')
-        save(self.settings,{**self.at_stop,'statusLine':dict(type='command',command='echo edited')})
-        self.cli.reset_mock()
-        for action in ('doctor','rollback','install'):
-            with self.assertRaises(ValueError):
+    def test_command_edited_after_activation_is_kept(self):
+        for action in ('rollback','install'):
+            with self.subTest(action=action):
+                self.setUp()
+                self.seed_previous()
+                self.stop='install'
+                with self.assertRaises(KeyboardInterrupt):
+                    self.invoke('install')
+                save(self.settings,{**self.at_stop,'statusLine':dict(type='command',command='echo edited')})
+                self.cli.reset_mock()
+                with self.assertRaises(ValueError):
+                    self.invoke('doctor')
+                self.cli.assert_not_called()
+                self.stop=None
                 self.invoke(action)
-            self.cli.assert_not_called()
-        save(self.settings,self.at_stop)
-        self.invoke('rollback')
-        self.assertTrue(read(self.settings)['enabledPlugins'][OLD])
-        self.assertFalse(read(self.settings)['enabledPlugins'][NEW])
-        self.assertEqual(read(self.settings)['statusLine']['command'],'cat')
+                if action=='install':
+                    self.assertIn('echo edited',read(self.settings)['statusLine']['command'])
+                    self.invoke('rollback')
+                self.assertTrue(read(self.settings)['enabledPlugins'][OLD])
+                self.assertFalse(read(self.settings)['enabledPlugins'][NEW])
+                self.assertEqual(read(self.settings)['statusLine']['command'],'echo edited')
 
     def test_profile_change_only_after_rollback_preserves_unrelated_settings(self):
         self.seed_previous()

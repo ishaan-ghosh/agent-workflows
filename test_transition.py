@@ -61,7 +61,6 @@ class Transition(unittest.TestCase):
         self.sample(33)
         self.assertIn('33%',self.notify(hook_event_name='UserPromptSubmit'))
 
-    @unittest.skipUnless(os.getenv('CHECK_LOCAL_PINS'),'requires pinned Claude source')
     def test_cached_hook_retries_failed_delivery(self):
         dest=self.home/'market'
         marketplace(self.release,dest)
@@ -95,6 +94,19 @@ class Transition(unittest.TestCase):
         self.assertIn('Unknown',save('uncertain',None)[1].read_text())
         with self.assertRaises(ValueError):
             save('invalid',['bad\nagent'])
+
+    def test_balanced_codex_splits_judgment_implementation_and_collection(self):
+        files=payload('balanced')
+        models={Path(p).stem:tomllib.loads(raw.decode())['model'] for p,raw in files.items()
+                if p.startswith('codex/agents/')}
+        astra,sol='gpt-6.3-astra','gpt-6.2-sol'
+        self.assertEqual(models,dict(reviewer=astra,audit_verifier=astra,final_reviewer=astra,
+                                     complex_worker=sol,mechanical_worker=sol,
+                                     web_researcher=sol,github_researcher=sol,repo_explorer='gpt-6-luna'))
+        routes=json.loads(files['routes.json'])
+        self.assertEqual((routes['codex']['parent'],routes['codex']['planning']),(astra,astra))
+        self.assertEqual(routes['claude']['worker'],'sonnet')
+        self.assertEqual(json.loads(payload('economy')['routes.json'])['codex']['worker'],'gpt-6.2-sol')
 
     def test_profiles(self):
         for profile in ['economy','balanced','thorough']:
