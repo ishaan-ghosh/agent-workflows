@@ -10,12 +10,16 @@ import zipfile
 from adapters import check_candidate
 from bundle import ROOT, checked, digest, payload, require
 from full_setup import assemble, codex_file
+from install_handoff import SOURCES
 
 
 def package(profile):
     data={'__main__.py':checked(ROOT/'portable.py')}
-    for name in ('shared_runtime','bundle','routing','adapters','claude_switch'):
+    for name in ('shared_runtime','bundle','routing','adapters','claude_switch','install_handoff'):
         data[name+'.py']=checked(ROOT/(name+'.py'))
+    for name in SOURCES:
+        data['handoff/'+name]=checked(ROOT/'skills/handoff'/name)
+    data['handoff/known.json']=checked(ROOT/'catalog/handoff-commands.json')
     lock=json.loads(checked(ROOT/'catalog/candidates.json'))[profile]
     with tempfile.TemporaryDirectory() as tmp:
         stage=Path(tmp).resolve()

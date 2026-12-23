@@ -14,6 +14,7 @@ import zipfile
 
 from adapters import candidate_digest,status_line
 from bundle import checked,describe,digest,relative,require,verify
+from install_handoff import commands,install as install_command,preflight
 from claude_switch import OLD,NEW,read,transition,optional,plugin_files,preview_cache,verify_cache,check_marker,preflight_cache,unrelated
 from shared_runtime import fingerprint,materialize,provision
 
@@ -37,7 +38,7 @@ def unpack():
     require(digest(describe(shared))==plan['lock']['bundle'],'Shared release mismatch')
     require(fingerprint(codex)==plan['full'],'Codex package mismatch')
     codex['repair_launcher.mjs']=files['repair_launcher.mjs']
-    return plan,shared,codex,tree('claude/')
+    return plan,shared,codex,tree('claude/'),tree('handoff/')
 
 
 def layout(home,files):
@@ -77,7 +78,7 @@ def main():
     use_claude=both or args.client=='claude'
     require(not args.migrate_managed_config or use_codex and action=='install','Invalid migration option')
     require(args.client!='shared' or action!='rollback','Shared versions are retained for rollback')
-    plan,shared,codex,plugin=unpack()
+    plan,shared,codex,plugin,handoff=unpack()
     print('Profile',plan['profile'],flush=True)
     lock=plan['lock']
     # A competing "both" operation must stop before provisioning either client.
@@ -89,7 +90,10 @@ def main():
             print('Codex launcher',launcher,'existing installation' if installed else 'new installation',flush=True)
         if use_claude:
             print('Claude local marketplace',lock['claude'],flush=True)
-        if action=='plan':return
+        clients=[name for name,used in (('claude',use_claude),('codex',use_codex)) if used]
+        if action=='plan':
+            manage_handoff(action,home,release,handoff,clients)
+            return
         if action=='install':
             release=provision(home,shared,lock['bundle'],apply=True)
         else:
@@ -98,6 +102,50 @@ def main():
             manage_codex(action,home,codex,installed,args.migrate_managed_config)
         if use_claude:
             _manage_claude(action,home,release,plugin,lock['claude'],writer)
+        if action in ('install','doctor','rollback'):
+            manage_handoff(action,home,release,handoff,clients)
+
+
+WRITER='.agents/skills/handoff/scripts/pause.py'
+HANDOFF={'claude':('.claude/skills/handoff/SKILL.md',),
+         'codex':('.agents/skills/handoff/SKILL.md','.agents/skills/handoff/agents/openai.yaml')}
+
+
+def manage_handoff(action,home,release,files,clients):
+    """Add the /handoff command for the selected clients. Never touch a command we did not write."""
+    if not clients:return
+    known=json.loads(files['known.json'])
+    everything=commands(home,release,files)
+    names=[name for client in clients for name in HANDOFF[client]]
+    if action=='rollback':
+        for name in names:
+            remove_command(home/name,everything[home/name])
+        # The note writer is shared by every installed command.
+        if not any(os.path.lexists(path) for path in everything if path!=home/WRITER):
+            remove_command(home/WRITER,everything[home/WRITER])
+        return
+    targets={home/name:everything[home/name] for name in (WRITER,*names)}
+    try:
+        pending=preflight(home,targets,known,True)
+    except ValueError as error:
+        print(f'/handoff not installed, your files are unchanged. {error}',flush=True)
+        return
+    if action=='install':
+        for path,data,prior in pending:
+            install_command(home,path,data,prior)
+        print('Handoff command ready',flush=True)
+    elif action=='doctor':
+        require(not pending,'Handoff command incomplete. Rerun install.')
+
+
+def remove_command(path,data):
+    if path.resolve()!=path or not path.is_file() or path.read_bytes()!=data:return
+    path.unlink()
+    for parent in path.parents:
+        # Stop at the skill directory. Leave anything else the user keeps there.
+        if any(parent.iterdir()):break
+        parent.rmdir()
+        if parent.name=='handoff':break
 
 
 SILENT_STATUS=dict(type='command',command='cat >/dev/null',refreshInterval=5)

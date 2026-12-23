@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -65,6 +67,47 @@ class PortableTests(unittest.TestCase):
         self.invoke('install','shared',fail=True)
         self.assertFalse((self.root/'share').exists())
 
+    def handoff(self,action,*clients,home=None):
+        from portable import manage_handoff
+        home=home or self.home
+        files={p:(ROOT/'skills/handoff'/p).read_bytes() for p in ('SKILL.md','scripts/pause.py','agents/openai.yaml')}
+        files['known.json']=(ROOT/'catalog/handoff-commands.json').read_bytes()
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):
+            manage_handoff(action,home,home/'.local/share/agent-workflows/.local/releases'/('a'*64),files,clients)
+        return out.getvalue()
+
+    def test_handoff_follows_the_selected_clients(self):
+        codex=self.home/'.agents/skills/handoff'
+        claude=self.home/'.claude/skills/handoff'
+        self.assertIn('Missing',self.handoff('plan','claude','codex'))
+        self.assertFalse(codex.exists())
+        self.handoff('install','claude','codex')
+        self.handoff('doctor','claude','codex')
+        self.assertEqual({p.relative_to(codex).as_posix() for p in codex.rglob('*') if p.is_file()},
+                         {'SKILL.md','agents/openai.yaml','scripts/pause.py'})
+        self.handoff('rollback','codex')
+        # Claude still needs the shared writer.
+        self.assertEqual([p.name for p in codex.rglob('*') if p.is_file()],['pause.py'])
+        self.handoff('doctor','claude')
+        self.handoff('rollback','claude')
+        self.assertFalse(codex.exists() or claude.exists())
+
+    def test_handoff_leaves_personal_commands_alone(self):
+        for name in ('.claude/skills/handoff/SKILL.md','.claude/commands/handoff.md',
+                     '.agents/skills/handoff/scripts/pause.py'):
+            with self.subTest(name=name):
+                home=self.root/name.replace('/','-')
+                own=home/name
+                own.parent.mkdir(parents=True)
+                own.write_text('mine')
+                for action in ('install','doctor','rollback'):
+                    output=self.handoff(action,'claude',home=home)
+                    self.assertEqual([p for p in home.rglob('*') if p.is_file()],[own])
+                    self.assertEqual(own.read_text(),'mine')
+                    if action!='rollback':
+                        self.assertIn('not installed',output)
+
     @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
     def test_clean_claude(self):
         settings=self.home/'.claude/settings.json'
@@ -74,9 +117,19 @@ class PortableTests(unittest.TestCase):
         self.assertTrue(config['enabledPlugins']['dev-setup@workflow-preview'])
         self.invoke('install','claude')
         self.invoke('doctor','claude')
+        command=self.home/'.claude/skills/handoff/SKILL.md'
+        writer=self.home/'.agents/skills/handoff/scripts/pause.py'
+        self.assertIn('disable-model-invocation: true',command.read_text())
+        self.assertTrue(writer.is_file())
+        self.assertFalse((writer.parents[1]/'SKILL.md').exists())
+        command.unlink()
+        self.invoke('doctor','claude',fail=True)
+        self.invoke('install','claude')
         self.invoke('rollback','claude')
         config=json.loads(settings.read_text())
         self.assertNotIn('statusLine',config)
+        self.assertFalse(command.parent.exists())
+        self.assertFalse(writer.parents[1].exists())
         self.assertFalse(config['enabledPlugins'].get('dev-setup@workflow-preview'))
 
     @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')

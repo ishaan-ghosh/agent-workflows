@@ -56,7 +56,7 @@
       "target_root": "codex_home",
       "target": "AGENTS.md",
       "mode": "0644",
-      "sha256": "f08cdd59d7898a393fdbc5a9686f2aad5c3aeec7c0aa61d9d0db94705feb826d"
+      "sha256": "93bd1ad189f717400e9a114445394895bb96fb7f9fe3b277efebd389bd2bfdc7"
     },
     {
       "source": "payload/bin/codex",

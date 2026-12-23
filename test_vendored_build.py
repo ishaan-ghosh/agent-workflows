@@ -32,6 +32,9 @@ class VendoredBuild(unittest.TestCase):
         for name in ('portable.py','shared_runtime.py','bundle.py','routing.py','adapters.py',
                      'claude_switch.py','repair_launcher.mjs','catalog/candidates.json','catalog/full.json'):
             shutil.copyfile(ROOT/name,self.checkout/name)
+        shutil.copyfile(ROOT/'install_handoff.py',self.checkout/'install_handoff.py')
+        shutil.copyfile(ROOT/'catalog/handoff-commands.json',self.checkout/'catalog/handoff-commands.json')
+        shutil.copytree(ROOT/'skills/handoff',self.checkout/'skills/handoff')
         self.enterContext(patch.object(portable_build,'ROOT',self.checkout))
 
     def test_builds_locked_installer(self):

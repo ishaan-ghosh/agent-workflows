@@ -7,5 +7,8 @@
     "economy": {"parent":"standard","planning":"standard","collection":"light","research":"standard","worker":"standard","complex":"standard","review":"standard","gate":"deep"},
     "balanced": {"parent":"deep","planning":"deep","collection":"light","research":"standard","worker":"standard","complex":"deep","review":"standard","gate":"deep"},
     "thorough": {"parent":"deep","planning":"deep","collection":"light","research":"deep","worker":"deep","complex":"deep","review":"deep","gate":"deep"}
+  },
+  "overrides": {
+    "codex": {"balanced": {"research":"deep","worker":"deep","review":"deep"}}
   }
 }

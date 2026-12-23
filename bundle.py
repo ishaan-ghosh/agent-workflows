@@ -55,8 +55,10 @@ def render(row):
 def payload(profile='balanced'):
     config=json.loads(checked(ROOT/'profiles.json'))
     require(profile in config['profiles'],'Unknown profile')
-    routes={client:{role:config['models'][client][tier] for role,tier in config['profiles'][profile].items()}
-            for client in CLIENTS}
+    routes={}
+    for client in CLIENTS:
+        tiers={**config['profiles'][profile],**config['overrides'].get(client,{}).get(profile,{})}
+        routes[client]={role:config['models'][client][tier] for role,tier in tiers.items()}
     manifest=json.loads(checked(CAT/'manifest.json'))
     files={}
     for row in manifest['files']:

@@ -25,7 +25,7 @@ def runtime_files():
     return {key:codex_file(key) for key in RUNTIME}
 
 
-def assemble(base,profile='balanced'):
+def assemble(base,profile='balanced',locked=True):
     stage(base,profile)
     repo=base/'codex'
     plan=json.loads(checked(base/'package.json'))
@@ -36,7 +36,7 @@ def assemble(base,profile='balanced'):
         files[key]=checked(repo/key)
         require(digest(files[key])==item['sha256'],'Payload mismatch')
     release=base/'agent-workflows/.local/releases'/plan['bundle']
-    require(fingerprint(files)==json.loads(checked(ROOT/'catalog/full.json'))[profile],
+    require(not locked or fingerprint(files)==json.loads(checked(ROOT/'catalog/full.json'))[profile],
             'Full installer differs from the reviewed runtime and payload')
     return files,release
 
