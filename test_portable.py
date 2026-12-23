@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+import zipfile
 
 from bundle import ROOT
 
@@ -203,6 +205,80 @@ class PortableTests(unittest.TestCase):
         (codex/'AGENTS.md').unlink()
         (codex/'config.toml').unlink()
         self.assertNotIn('AGENTS.md',self.invoke('plan','codex'))
+
+    def test_outdated_codex_install_is_checked_before_an_update(self):
+        import portable
+        state=dict(releaseManifestSha256='old',resources=[
+            dict(targetRoot='local_bin',target='codex',kind='file'),
+            dict(targetRoot='codex_home',target='AGENTS.md',kind='file'),
+            dict(targetRoot='codex_home',target='config.toml',kind='toml-merge',managedPaths=[dict(path=['model'],value='old')])])
+        codex=self.home/'.codex'
+        (codex/'.codex-setup').mkdir(parents=True)
+        (codex/'.codex-setup/state.json').write_text(json.dumps(state))
+        (codex/'AGENTS.md').write_text('managed by the old version')
+        (codex/'config.toml').write_text('model="old"\napproval_policy="never"\n')
+        with zipfile.ZipFile(self.exe) as archive:
+            files={n.removeprefix('codex/'):archive.read(n) for n in archive.namelist() if n.startswith('codex/')}
+        self.enterContext(patch.dict(os.environ,self.env))
+        problems=portable.codex_conflicts(self.home,files,False,portable.codex_state(self.home))
+        self.assertEqual(len(problems),1)
+        self.assertIn('different values for approval_policy. Change them, then',problems[0])
+        # This record is incomplete, so the installation fails its own check.
+        output=self.invoke('plan','both')
+        self.assertIn('to be updated',output)
+        self.assertIn('managed state is missing or has an unsupported schema',output)
+        self.invoke('install','both',fail=True)
+        self.assertFalse((self.home/'.local/share/agent-workflows').exists())
+        self.invoke('doctor','codex',fail=True)
+
+    @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
+    def test_newer_file_updates_claude_in_place(self):
+        from portable_build import package
+        older=self.root/'older.pyz'
+        shutil.copyfile(package('economy'),older)
+        settings=self.home/'.claude/settings.json'
+        settings.parent.mkdir()
+        settings.write_text(json.dumps(dict(statusLine=dict(type='command',command='echo mine'),model='opus')))
+        newer,self.exe=self.exe,older
+        self.invoke('install','claude')
+        first=json.loads(settings.read_text())
+        self.exe=newer
+        self.invoke('install','claude')
+        self.invoke('doctor','claude')
+        second=json.loads(settings.read_text())
+        self.assertNotEqual(first['statusLine'],second['statusLine'])
+        self.assertTrue(second['enabledPlugins']['dev-setup@workflow-preview'])
+        self.invoke('rollback','claude')
+        after=json.loads(settings.read_text())
+        self.assertEqual(after['statusLine']['command'],'echo mine')
+        self.assertFalse(after['enabledPlugins']['dev-setup@workflow-preview'])
+        self.assertEqual(list(self.home.glob('.claude/skills/handoff')),[])
+
+    def test_newer_file_updates_codex_in_place(self):
+        self.toolchain()
+        from portable_build import package
+        older=self.root/'older.pyz'
+        shutil.copyfile(package('economy'),older)
+        launcher=self.home/'.local/bin/codex'
+        role=self.home/'.codex/agents/reviewer.toml'
+        newer,self.exe=self.exe,older
+        self.invoke('install','codex')
+        before=role.read_text()
+        self.assertIn('gpt-6.2-sol',before)
+        self.exe=newer
+        self.assertIn('to be updated',self.invoke('plan','codex'))
+        role.write_text(before+'# mine')
+        self.assertIn('reviewer.toml',self.invoke('plan','codex'))
+        self.invoke('install','codex',fail=True)
+        self.assertEqual(role.read_text(),before+'# mine')
+        role.write_text(before)
+        self.invoke('install','codex')
+        self.invoke('doctor','codex')
+        self.assertIn('gpt-6.3-astra',role.read_text())
+        self.invoke('rollback','codex')
+        self.assertEqual(role.read_text(),before)
+        self.exe=older
+        self.invoke('doctor','codex')
 
     @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
     def test_clean_claude(self):

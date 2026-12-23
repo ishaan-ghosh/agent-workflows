@@ -18,10 +18,11 @@ async function check(){
   const release=await lifecycle.release()
   const resource=state.resources.find(isLauncher)
   const launcher=release.artifacts.find(isLauncher)
-  if(!resource?.displacedSymlink || !launcher || state.releaseManifestSha256!==release.manifestSha256 ||
-     resource.installedSha256!==launcher.sha256 || resource.mode!==launcher.mode ||
-     state.resources.length!==release.artifacts.length)
-    throw Error('No matching migrated launcher in this exact release')
+  // The restored bytes must be exactly those the installed release recorded.
+  // Older releases share this launcher and can be repaired before an update.
+  if(!resource?.displacedSymlink || !launcher ||
+     resource.installedSha256!==launcher.sha256 || resource.mode!==launcher.mode)
+    throw Error('No matching migrated launcher')
   const destination=lifecycle.resourcePath(resource)
   const live=await lifecycle.inspectFileLeaf(destination,'launcher')
   if(stableJson(live.snapshot)!==stableJson(resource.displacedSymlink))

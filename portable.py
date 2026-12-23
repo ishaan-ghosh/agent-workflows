@@ -87,12 +87,18 @@ def main():
         print('Shared runtime',release,flush=True)
         if use_codex:
             installed,launcher=layout(home,codex)
-            print('Codex launcher',launcher,'existing installation' if installed else 'new installation',flush=True)
+            outdated=installed and codex_state(home)['releaseManifestSha256']!=digest(codex['release.json'])
+            print('Codex launcher',launcher,'existing installation, to be updated' if outdated and action in ('plan','install')
+                  else 'existing installation' if installed else 'new installation',flush=True)
         if use_claude:
             print('Claude local marketplace',lock['claude'],flush=True)
         problems=[]
-        if use_codex and not installed and action in ('plan','install'):
-            problems=codex_conflicts(home,codex,args.migrate_managed_config)
+        if use_codex and action in ('plan','install'):
+            if not installed:
+                problems=codex_conflicts(home,codex,args.migrate_managed_config)
+            elif outdated:
+                require(not args.migrate_managed_config,'Config migration is only valid on initial install')
+                problems=codex_drift(home,codex)+codex_conflicts(home,codex,False,codex_state(home))
         if action=='plan':
             for problem in problems:
                 print('Before installing Codex:',problem,flush=True)
@@ -106,10 +112,12 @@ def main():
         else:
             verify(release)
         if use_codex:
-            run_client('codex',action,not installed,
-                       lambda:manage_codex(action,home,codex,installed,args.migrate_managed_config),
+            run_client('codex',action,not installed or outdated,
+                       lambda:manage_codex(action,home,codex,installed,args.migrate_managed_config,outdated),
                        lambda:manage_handoff(action,home,release,handoff,'codex'))
         if use_claude:
+            if action=='install':
+                retire_claude(home,release.parents[1],lock['claude'],writer)
             history=optional(release.parents[1]/f'claude-{lock["claude"]}.json')
             run_client('claude',action,history.get('phase')=='inactive',
                        lambda:_manage_claude(action,home,release,plugin,lock['claude'],writer),
@@ -122,7 +130,7 @@ TITLES={'claude':'Claude Code','codex':'Codex'}
 def run_client(client,action,nothing_to_undo,operate,handoff):
     """Operate one client and then its /handoff command, so an interrupted rollback can be repeated."""
     if action=='rollback' and nothing_to_undo:
-        print(f'Nothing to roll back for {TITLES[client]}. It is not installed by this setup or was already rolled back.',flush=True)
+        print(f'Nothing to roll back for {TITLES[client]}. The version in this file is not installed or was already rolled back.',flush=True)
     else:
         operate()
     if action in ('install','doctor','rollback'):
@@ -135,8 +143,44 @@ def codex_root(home):
     return path
 
 
-def codex_conflicts(home,files,migrate):
-    """Find existing Codex files that would stop a first install, before downloading anything."""
+def codex_state(home):
+    return read(codex_root(home)/'.codex-setup/state.json')
+
+
+@contextmanager
+def codex_setup(home,files):
+    """Unpack the Codex installer and yield its directory, environment and toolchain root."""
+    codex_home=codex_root(home)
+    data=Path(os.environ.get('CODEX_SETUP_DATA_HOME') or
+              Path(os.environ.get('XDG_DATA_HOME') or home/'.local/share')/'codex-setup')
+    require(data.is_absolute() and data.resolve()==data,'Invalid toolchain root')
+    env=dict(os.environ,HOME=str(home),CODEX_HOME=str(codex_home),CODEX_SETUP_DATA_HOME=str(data))
+    for name in ('CODEX_SETUP_ROOT','CODEX_SETUP_NODE','CODEX_SETUP_TOOLCHAIN_ROOT'):
+        env.pop(name,None)
+    with tempfile.TemporaryDirectory() as tmp:
+        repo=Path(tmp).resolve()/'codex'
+        materialize(files,repo)
+        yield repo,env,data
+
+
+def codex_drift(home,files):
+    """An update replaces managed files, so stop if any of them changed since installation."""
+    with codex_setup(home,files) as (repo,env,_):
+        result=subprocess.run([repo/'bin/codex-setup','doctor'],cwd=repo,env=env,capture_output=True,text=True)
+    if result.returncode==0:
+        return []
+    launcher='doctor: invalid, missing, or drifted managed resource: local_bin:codex'
+    lines=[line for line in result.stderr.splitlines() if line.strip()]
+    problems=[f'{line.removeprefix("doctor: ")}. Restore the original, then run install again.' for line in lines if line!=launcher]
+    if launcher in lines:
+        problems.append('Your codex command no longer starts the managed version, probably because Codex updated itself. '
+                        'Run this file with "repair-launcher codex" to restore it, then run install again.')
+    return problems or ['The existing Codex installation failed its own check.']
+
+
+def codex_conflicts(home,files,migrate,state=None):
+    """Find existing Codex files that would stop an install, before downloading anything."""
+    managed={(row['targetRoot'],row['target']):row for row in state['resources']} if state else {}
     codex_home=codex_root(home)
     roots=dict(codex_home=codex_home,user_home=home,local_bin=home/'.local/bin')
     problems=[]
@@ -152,15 +196,18 @@ def codex_conflicts(home,files,migrate):
                     yield '.'.join((*prefix,key))
     for item in json.loads(files['release.json'])['artifacts']:
         path=roots[item['target_root']]/item['target']
-        if not os.path.lexists(path):
+        row=managed.get((item['target_root'],item['target']))
+        if not os.path.lexists(path) or row and row['kind']=='file':
             continue
         if item.get('kind','file')=='file':
             problems.append(f'{path} already exists. Move it aside, then run install again.')
         elif item['kind']=='toml-merge' and not migrate:
-            keys=sorted(set(differing(tomllib.loads(files[item['source']].decode()),tomllib.loads(path.read_text()))))
+            keys=set(differing(tomllib.loads(files[item['source']].decode()),tomllib.loads(path.read_text())))
+            keys-={'.'.join(entry['path']) for entry in (row or {}).get('managedPaths',())}
             if keys:
-                problems.append(f'{path} has different values for {", ".join(keys)}. Change them, or add '
-                                '--migrate-managed-config to install to save and replace them.')
+                problems.append(f'{path} has different values for {", ".join(sorted(keys))}. Change them'+(
+                    ', then run install again.' if state else
+                    ', or add --migrate-managed-config to install to save and replace them.'))
     return problems
 
 
@@ -540,34 +587,40 @@ def _manage_claude(action,home,release,plugin,sha,writer):
     print('Claude',action,'complete')
 
 
-def manage_codex(action,home,files,installed,migrate):
-    codex_home=codex_root(home)
-    data=Path(os.environ.get('CODEX_SETUP_DATA_HOME') or
-              Path(os.environ.get('XDG_DATA_HOME') or home/'.local/share')/'codex-setup')
-    require(data.is_absolute() and data.resolve()==data,'Invalid toolchain root')
+def retire_claude(home,local,sha,writer):
+    """Undo an older release of this setup so the new one can take its place."""
+    if not optional(home/'.claude/settings.json').get('enabledPlugins',{}).get(NEW):
+        return
+    source=optional(home/'.claude/plugins/known_marketplaces.json').get('workflow-preview',{}).get('source',{})
+    active=Path(source.get('path','')).name
+    record=optional(local/f'claude-{active}.json') if re.fullmatch('[a-f0-9]{64}',active) else {}
+    if active!=sha and record.get('phase')=='active':
+        check_record(record,active)
+        _manage_claude('rollback',home,local/'releases'/record['release'],{},active,writer)
+
+
+def manage_codex(action,home,files,installed,migrate,outdated=False):
     require(not migrate or not installed,'Config migration is only valid on initial install')
-    if installed:
-        state=read(codex_home/'.codex-setup/state.json')
-        require(state['releaseManifestSha256']==digest(files['release.json']),
-                'Use the matching installer for the installed Codex release')
-    else:
-        require(action=='install','No managed installation')
-    env=dict(os.environ,HOME=str(home),CODEX_HOME=str(codex_home),CODEX_SETUP_DATA_HOME=str(data))
-    for name in ('CODEX_SETUP_ROOT','CODEX_SETUP_NODE','CODEX_SETUP_TOOLCHAIN_ROOT'):
-        env.pop(name,None)
-    with tempfile.TemporaryDirectory() as tmp:
-        repo=Path(tmp).resolve()/'codex'
-        materialize(files,repo)
+    require(installed or action=='install','No managed installation')
+    require(not outdated or action!='doctor','Use the matching installer for the installed Codex release, '
+            'or run install to update it')
+    with codex_setup(home,files) as (repo,env,data):
         def run(*args):
             subprocess.run(args,cwd=repo,env=env,check=True)
         setup=repo/'bin/codex-setup'
         current=data/'toolchains/current'
         if action.endswith('-launcher'):
-            run(current/'node/bin/node',repo/'repair_launcher.mjs',action,home,codex_home,data)
+            run(current/'node/bin/node',repo/'repair_launcher.mjs',action,home,codex_root(home),data)
             return
-        if action=='install' and not installed:
-            if not os.path.lexists(current):
+        if action=='install' and (outdated or not installed):
+            # A toolchain is named after the lock files it was built from.
+            name=f'-c{digest(files["component-lock.json"])[:12]}-p{digest(files["toolchain/package-lock.json"])[:12]}'
+            if not os.path.lexists(current) or not os.readlink(current).endswith(name):
                 run(repo/'bin/bootstrap')
+        if action=='install' and outdated:
+            # A failed update puts the previous toolchain back. A dry run would not.
+            run(setup,'update')
+        elif action=='install' and not installed:
             flags=['--migrate-managed-config'] if migrate else []
             run(setup,'install','--dry-run',*flags)
             run(setup,'install',*flags)

@@ -16,7 +16,19 @@ python3 -I setup.pyz install both
 
 Use `claude` or `codex` in place of `both` for one client. Close open sessions of that client first and start a new one afterwards. For Codex, `~/.local/bin` must be on your PATH.
 
-Keep `setup.pyz`. `doctor` checks an installation and `rollback` undoes it, and both need the file that installed it. To move to a newer version, roll back with the old file, then install with the new one.
+Keep `setup.pyz`. `doctor` checks an installation and `rollback` undoes it, and both need the file that installed it.
+
+You get:
+
+- The shared skills, read-only reviewers and workers, and the `shared-audit` and `worktree-handoff` workflows.
+- `/handoff` in Claude Code and `$handoff` in Codex. If you already have your own handoff command, yours is kept.
+- Model routing from the Balanced profile. Claude uses Opus for planning, complex work and final checks, Sonnet for routine work and first reviews, and Haiku for lookups. Codex uses Astra for planning, reviews and verification, Sol for implementation and research, and Luna for lookups.
+
+### Update
+
+Download the new `setup.pyz` and run `plan`, then `install`, as above. It replaces an older version of this setup, the `dev-setup` plugin from claude-code-setup, or a Codex installation from codex-setup. Rolling back afterwards returns Codex to the version you had before the update. Claude Code returns to the plugin and status line you had before this setup.
+
+An update stops without changing anything if a file it manages was edited. If it says your `codex` command no longer starts the managed version, run `python3 -I setup.pyz repair-launcher codex` first. That puts `codex` back on the version this setup pins.
 
 ### If you already use Codex
 
@@ -26,12 +38,6 @@ Keep `setup.pyz`. `doctor` checks an installation and `rollback` undoes it, and 
 - **Different values in `config.toml`:** change them, or run `python3 -I setup.pyz install codex --migrate-managed-config` to save your values and replace them.
 
 You can install `claude` on its own in the meantime.
-
-You get:
-
-- The shared skills, read-only reviewers and workers, and the `shared-audit` and `worktree-handoff` workflows.
-- `/handoff` in Claude Code and `$handoff` in Codex. If you already have your own handoff command, yours is kept.
-- Model routing from the Balanced profile. Claude uses Opus for planning, complex work and final checks, Sonnet for routine work and first reviews, and Haiku for lookups. Codex uses Astra for planning, reviews and verification, Sol for implementation and research, and Luna for lookups.
 
 [Installer details](#installer-details) covers existing configurations, launchers and recovery.
 
@@ -97,13 +103,13 @@ Choose `claude`, `codex`, `shared` or `both` for `plan`, `install`, `doctor` and
 
 The plan reports destinations and launcher selection. Installation prepares the shared runtime, then Codex, then Claude. They are separate operations. If one stops, check each client separately. Repeating an install verifies an existing matching release. Keep the matching installer and use `python3 -I setup.pyz rollback claude` or `python3 -I setup.pyz rollback codex` for installs made by this package. The shared runtime and previous releases remain available. A Claude activation made by the older checkout script still uses that script for rollback.
 
-- Claude needs the native CLI and Node on PATH. The package preserves an existing command status line or adds a silent context sampler if absent. Rollback disables the local preview, restores the previous selection and restores or removes the wrapper. Retry an interrupted switch with the matching installer using `install claude` to finish or `rollback claude` to restore the previous selection. After rollback you can change your status command and reinstall. To switch profiles, roll back with the original package before installing the new one. Until activation finishes, cancelling a profile switch restores the previous marketplace. Rolling back a completed installation leaves the inactive marketplace registered. Recovery checks the saved profile paths and cached files before reusing them. If unrelated registration or cache changes are detected, the installer stops. Keep your previous installer for older releases.
+- Claude needs the native CLI and Node on PATH. The package preserves an existing command status line or adds a silent context sampler if absent. Rollback disables the local preview, restores the previous selection and restores or removes the wrapper. Retry an interrupted switch with the matching installer using `install claude` to finish or `rollback claude` to restore the previous selection. After rollback you can change your status command and reinstall. Installing a different version or profile first rolls back the active one made by this package. Until activation finishes, cancelling a profile switch restores the previous marketplace. Rolling back a completed installation leaves the inactive marketplace registered. Recovery checks the saved profile paths and cached files before reusing them. If unrelated registration or cache changes are detected, the installer stops. Keep your previous installer for older releases.
   - Run one Claude install or rollback at a time per home directory, including when using `both`. If another setup is running, wait for it to finish and retry. Older installers and manual Claude commands do not participate in this lock.
   - Both activation routes check the destination cache before changing registration. For a missing version, the nearest existing directory must allow creation. During cancellation, an unexpected `.orphaned_at` in the outgoing cache blocks Claude from overwriting it. Inspect and preserve the entry before retrying.
   - A profile switch can replace an inactive marketplace that the installer recognizes as its own. While the first install is pending, including after an interruption, avoid manually registering `workflow-preview` at the exact directory generated by the installer. Automatic recovery cannot distinguish that manual registration from a successful installer write and may redirect it during a later profile switch.
 - Codex uses the full pinned setup. A new machine downloads Node, npm dependencies and Chromium during bootstrap. Existing configuration conflicts stop installation. Review the affected paths before opting into `--migrate-managed-config` on the first installation. Keep CODEX_HOME stable.
 - If a fresh installation already has `~/.local/bin/codex`, the package leaves that entry under its original owner and installs the managed command as `~/.local/bin/codex-managed`. Existing managed setups keep their original launcher name.
-- For a previously migrated installation, `python3 -I setup.pyz check-launcher codex` checks the exact release, original saved symlink and the rest of the managed installation. Only if that check succeeds and replacement is intended, `python3 -I setup.pyz repair-launcher codex` restores the recorded wrapper under the lifecycle lock and runs doctor. This does not disable the standalone updater. A different symlink or additional drift stops recovery.
+- For a previously migrated installation, `python3 -I setup.pyz check-launcher codex` checks the recorded launcher, original saved symlink and the rest of the managed installation, including one made by an older version. Only if that check succeeds and replacement is intended, `python3 -I setup.pyz repair-launcher codex` restores the recorded wrapper under the lifecycle lock and runs doctor. This does not disable the standalone updater. A different symlink or additional drift stops recovery.
 
 ## Maintaining
 
