@@ -206,9 +206,11 @@ def codex_problems(home,files,migrate):
         node=node if node.is_file() else shutil.which('node')
         result=node and subprocess.run([node,repo/'check_install.mjs',home,codex_root(home),data,str(migrate).lower()],
                                        cwd=repo,env=env,capture_output=True,text=True)
-    if not result or result.returncode:
+    # An Intel Node also runs on an Apple Silicon Mac. The setup downloads its own native one.
+    translated=result and 'unsupported v1 platform: darwin-x64' in result.stdout and os.uname().machine=='arm64'
+    if not result or result.returncode or translated:
         print('Existing Codex files could not be checked in advance. '
-              'Put a current Node on PATH to check them before the download.',flush=True)
+              'Put a current Node for this system on PATH to check them before the download.',flush=True)
         return []
     problems=[]
     for row in json.loads(result.stdout):

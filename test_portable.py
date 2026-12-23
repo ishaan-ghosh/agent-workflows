@@ -387,6 +387,17 @@ class PortableTests(unittest.TestCase):
         self.assertIn('x64 Linux',problems[0])
         self.assertIn('install claude',problems[0])
 
+    def test_intel_node_on_apple_silicon_does_not_block(self):
+        import portable
+        result=subprocess.CompletedProcess([],0,json.dumps([dict(message='unsupported v1 platform: darwin-x64')]),'')
+        for machine,blocked in (('arm64',0),('x86_64',1)):
+            with self.subTest(machine=machine), contextlib.redirect_stdout(io.StringIO()) as output, \
+                    patch.object(portable,'codex_setup',lambda *a:contextlib.nullcontext((self.root,{},self.root))), \
+                    patch('subprocess.run',return_value=result), \
+                    patch('os.uname',return_value=os.uname_result(('Darwin','mac','25','25',machine))):
+                self.assertEqual(len(portable.codex_problems(self.home,{},False)),blocked)
+            self.assertEqual('could not be checked' in output.getvalue(),not blocked)
+
     def test_leftover_codex_lock_stops_before_the_download(self):
         lock=self.home/'.codex/.codex-setup/lifecycle.lock'
         lock.mkdir(parents=True)
