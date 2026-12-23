@@ -6,7 +6,7 @@ import re
 import subprocess
 import tempfile
 
-from bundle import ROOT, SHARED, build, checked, digest, payload, relative, require, verify
+from bundle import ROOT, SHARED, build, checked, digest, payload, relative, render, require, verify
 
 
 def check_candidate(release,client,folder):
@@ -156,6 +156,7 @@ def upgrade(release, repo):
 
 
 def codex_source(repo):
+    """Assemble the Codex setup. Its shared skills and roles exist only in the catalog."""
     repo.mkdir()
     source = ROOT/'vendor/codex-setup'
     paths = [source/'release.json',source/'tests/core/lifecycle.test.mjs']
@@ -165,6 +166,21 @@ def codex_source(repo):
         dest = repo/path.relative_to(source)
         dest.parent.mkdir(parents=True,exist_ok=True)
         dest.write_bytes(checked(path))
+    generated = {'skills/'+relative(row['codex']):render(row)[1]
+                 for row in json.loads(checked(ROOT/'catalog/manifest.json'))['files']}
+    generated.update({'agents/'+path.name:checked(path) for path in (ROOT/'catalog/roles/codex').iterdir()})
+    for name,data in generated.items():
+        dest = repo/'payload'/name
+        require(not os.path.lexists(dest),f'Edit {name} in catalog, not in vendor')
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_bytes(data)
+    spec = json.loads(checked(repo/'release.json'))
+    shipped = {str(p.relative_to(repo)) for p in (repo/'payload').rglob('*') if p.is_file()}
+    listed = {item['source'] for item in spec['artifacts']}
+    require(shipped==listed,f'Update vendor/codex-setup/release.json for {sorted(shipped^listed)}')
+    for item in spec['artifacts']:
+        item['sha256'] = digest(checked(repo/item['source']))
+    (repo/'release.json').write_text(json.dumps(spec,indent=2)+'\n')
 
 
 def rehearse(profile='balanced'):

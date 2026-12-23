@@ -116,7 +116,7 @@ def main():
             print('Installed',path)
 
 
-def preflight(home,targets,known,replace):
+def preflight(home,targets,known,replace,report=print):
     """List the writes still needed. Raise before any write if a file is not ours."""
     require(home/'.claude/skills/handoff/SKILL.md' not in targets
             or not os.path.lexists(home/'.claude/commands/handoff.md'),
@@ -130,17 +130,17 @@ def preflight(home,targets,known,replace):
             require(not os.path.lexists(parent) or parent.is_dir(),f'Obstructed path: {parent}')
         if not os.path.lexists(path):
             pending.append((path,data,None))
-            print('Missing',path)
+            report('Missing',path)
             continue
         current=checked(path)
         if current==data:
-            print('Verified',path)
+            report('Verified',path)
             continue
         require(replace and path.lstat().st_nlink==1 and
                 digest(current) in known.get(str(path.relative_to(home)),[]),
                 f'Existing command differs: {path}')
         pending.append((path,data,current))
-        print('Upgrade available',path)
+        report('Upgrade available',path)
     return pending
 
 

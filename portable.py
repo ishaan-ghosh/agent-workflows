@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zipfile
 
 from adapters import candidate_digest,status_line
@@ -42,8 +43,7 @@ def unpack():
 
 
 def layout(home,files):
-    codex_home=Path(os.environ.get('CODEX_HOME') or home/'.codex')
-    require(codex_home.is_absolute(),'CODEX_HOME must be absolute')
+    codex_home=codex_root(home)
     state=codex_home/'.codex-setup/state.json'
     path=home/'.local/bin/codex'
     existing=os.path.lexists(state)
@@ -90,20 +90,78 @@ def main():
             print('Codex launcher',launcher,'existing installation' if installed else 'new installation',flush=True)
         if use_claude:
             print('Claude local marketplace',lock['claude'],flush=True)
-        clients=[name for name,used in (('claude',use_claude),('codex',use_codex)) if used]
+        problems=[]
+        if use_codex and not installed and action in ('plan','install'):
+            problems=codex_conflicts(home,codex,args.migrate_managed_config)
         if action=='plan':
-            manage_handoff(action,home,release,handoff,clients)
+            for problem in problems:
+                print('Before installing Codex:',problem,flush=True)
+            for client,used in (('codex',use_codex),('claude',use_claude)):
+                if used:
+                    manage_handoff(action,home,release,handoff,client)
             return
+        require(not problems,'Codex needs attention first. Nothing was changed.\n'+'\n'.join(problems))
         if action=='install':
             release=provision(home,shared,lock['bundle'],apply=True)
         else:
             verify(release)
         if use_codex:
-            manage_codex(action,home,codex,installed,args.migrate_managed_config)
+            run_client('codex',action,not installed,
+                       lambda:manage_codex(action,home,codex,installed,args.migrate_managed_config),
+                       lambda:manage_handoff(action,home,release,handoff,'codex'))
         if use_claude:
-            _manage_claude(action,home,release,plugin,lock['claude'],writer)
-        if action in ('install','doctor','rollback'):
-            manage_handoff(action,home,release,handoff,clients)
+            history=optional(release.parents[1]/f'claude-{lock["claude"]}.json')
+            run_client('claude',action,history.get('phase')=='inactive',
+                       lambda:_manage_claude(action,home,release,plugin,lock['claude'],writer),
+                       lambda:manage_handoff(action,home,release,handoff,'claude'))
+
+
+TITLES={'claude':'Claude Code','codex':'Codex'}
+
+
+def run_client(client,action,nothing_to_undo,operate,handoff):
+    """Operate one client and then its /handoff command, so an interrupted rollback can be repeated."""
+    if action=='rollback' and nothing_to_undo:
+        print(f'Nothing to roll back for {TITLES[client]}. It is not installed by this setup or was already rolled back.',flush=True)
+    else:
+        operate()
+    if action in ('install','doctor','rollback'):
+        handoff()
+
+
+def codex_root(home):
+    path=Path(os.environ.get('CODEX_HOME') or home/'.codex')
+    require(path.is_absolute(),'CODEX_HOME must be absolute')
+    return path
+
+
+def codex_conflicts(home,files,migrate):
+    """Find existing Codex files that would stop a first install, before downloading anything."""
+    codex_home=codex_root(home)
+    roots=dict(codex_home=codex_home,user_home=home,local_bin=home/'.local/bin')
+    problems=[]
+    def differing(managed,current,prefix=()):
+        for key,value in managed.items():
+            if not isinstance(current,dict):
+                yield '.'.join(prefix)
+                return
+            if key in current:
+                if isinstance(value,dict):
+                    yield from differing(value,current[key],(*prefix,key))
+                elif type(value) is not type(current[key]) or value!=current[key]:
+                    yield '.'.join((*prefix,key))
+    for item in json.loads(files['release.json'])['artifacts']:
+        path=roots[item['target_root']]/item['target']
+        if not os.path.lexists(path):
+            continue
+        if item.get('kind','file')=='file':
+            problems.append(f'{path} already exists. Move it aside, then run install again.')
+        elif item['kind']=='toml-merge' and not migrate:
+            keys=sorted(set(differing(tomllib.loads(files[item['source']].decode()),tomllib.loads(path.read_text()))))
+            if keys:
+                problems.append(f'{path} has different values for {", ".join(keys)}. Change them, or add '
+                                '--migrate-managed-config to install to save and replace them.')
+    return problems
 
 
 WRITER='.agents/skills/handoff/scripts/pause.py'
@@ -111,41 +169,109 @@ HANDOFF={'claude':('.claude/skills/handoff/SKILL.md',),
          'codex':('.agents/skills/handoff/SKILL.md','.agents/skills/handoff/agents/openai.yaml')}
 
 
-def manage_handoff(action,home,release,files,clients):
-    """Add the /handoff command for the selected clients. Never touch a command we did not write."""
-    if not clients:return
-    known=json.loads(files['known.json'])
-    everything=commands(home,release,files)
-    names=[name for client in clients for name in HANDOFF[client]]
-    if action=='rollback':
-        for name in names:
-            remove_command(home/name,everything[home/name])
-        # The note writer is shared by every installed command.
-        if not any(os.path.lexists(path) for path in everything if path!=home/WRITER):
-            remove_command(home/WRITER,everything[home/WRITER])
-        return
-    targets={home/name:everything[home/name] for name in (WRITER,*names)}
+def manage_handoff(action,home,release,files,client):
+    """Manage one client's /handoff command. Report problems without failing the client."""
     try:
-        pending=preflight(home,targets,known,True)
-    except ValueError as error:
-        print(f'/handoff not installed, your files are unchanged. {error}',flush=True)
-        return
-    if action=='install':
+        message=handoff_step(action,home,release,files,client)
+    except (OSError,ValueError) as error:
+        message=f'{error}. {TITLES[client]} itself is not affected.'
+    print(f'/handoff for {TITLES[client]}: {message}',flush=True)
+
+
+def handoff_step(action,home,release,files,client):
+    everything=commands(home,release,files)
+    targets={home/name:everything[home/name] for name in (WRITER,*HANDOFF[client])}
+    local=release.parents[1]
+    state=local/'handoff.json'
+    if action=='doctor':
+        record=optional(state)
+        if not any(name in record for name in HANDOFF[client]):
+            return 'not installed by this setup'
+        broken=[str(path) for path,data in targets.items() if not path.is_file() or path.read_bytes()!=data]
+        if broken:
+            return f'damaged or missing: {", ".join(broken)}. Move any changed file aside and run install again.'
+        return 'ready'
+    with handoff_lock(local) if action!='plan' else nullcontext():
+        # Each row lists the digests this installer wrote and the digest of the
+        # recognized copy it replaced, if there was one.
+        record=optional(state)
+        if action=='rollback':
+            kept=[undo_command(home,name,record,state) for name in HANDOFF[client]]
+            if WRITER in record and not any(
+                    path!=home/WRITER and os.path.lexists(path) and WRITER.encode() in path.read_bytes()
+                    for path in everything):
+                kept.append(undo_command(home,WRITER,record,state))
+            kept=[path for path in kept if path]
+            return f'kept {", ".join(kept)}, changed since installation' if kept else 'rolled back'
+        known=json.loads(files['known.json'])
+        for name,row in record.items():
+            known[name]=[*known.get(name,[]),*row['ours']]
+        try:
+            pending=preflight(home,targets,known,True,report=lambda *_:None)
+        except ValueError as error:
+            return (f'not installed. {error}. This setup never replaces your own files. '
+                    'Move it aside and run install again to use the supplied command.')
+        if action=='plan':
+            return 'will be installed' if pending else 'already installed'
         for path,data,prior in pending:
+            name=path.relative_to(home).as_posix()
+            row=record.setdefault(name,dict(ours=[],replaced=None))
+            if prior is not None and digest(prior) not in row['ours']:
+                row['replaced']=digest(prior)
+            row['ours'].append(digest(data))
+            # Save intent first. Rollback compares digests, so a crash on either side is safe.
+            save_state(state,record)
             install_command(home,path,data,prior)
-        print('Handoff command ready',flush=True)
-    elif action=='doctor':
-        require(not pending,'Handoff command incomplete. Rerun install.')
+        return 'ready'
 
 
-def remove_command(path,data):
-    if path.resolve()!=path or not path.is_file() or path.read_bytes()!=data:return
-    path.unlink()
+@contextmanager
+def handoff_lock(local):
+    fd=os.open(local,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def save_state(path,data):
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged=Path(tmp)/'state'
+        staged.write_text(json.dumps(data,sort_keys=True,indent=2)+'\n')
+        os.replace(staged,path)
+
+
+def undo_command(home,name,record,state):
+    """Remove our file and put back the copy it replaced. Return the path if the user changed it."""
+    row=record.get(name)
+    if not row:
+        return None
+    path=home/name
+    require(path.resolve()==path,f'Linked command path: {path}')
+    kept=os.path.lexists(path)
+    if path.is_file() and digest(path.read_bytes()) in row['ours']:
+        path.unlink()
+        kept=False
+    for backup in path.parent.glob('.handoff-backup-*/previous'):
+        sha=digest(checked(backup))
+        if sha==row['replaced'] and not os.path.lexists(path):
+            os.link(backup,path)
+        elif sha not in row['ours']:
+            continue
+        backup.unlink()
+        backup.parent.rmdir()
+    restored=os.path.lexists(path) and digest(path.read_bytes())==row['replaced']
+    del record[name]
+    save_state(state,record)
     for parent in path.parents:
-        # Stop at the skill directory. Leave anything else the user keeps there.
-        if any(parent.iterdir()):break
+        # Remove directories up to the skill itself, and only when empty.
+        if not parent.is_dir() or any(parent.iterdir()):
+            break
         parent.rmdir()
-        if parent.name=='handoff':break
+        if parent.name=='handoff':
+            break
+    return str(path) if kept and not restored else None
 
 
 SILENT_STATUS=dict(type='command',command='cat >/dev/null',refreshInterval=5)
@@ -415,7 +541,7 @@ def _manage_claude(action,home,release,plugin,sha,writer):
 
 
 def manage_codex(action,home,files,installed,migrate):
-    codex_home=Path(os.environ.get('CODEX_HOME') or home/'.codex')
+    codex_home=codex_root(home)
     data=Path(os.environ.get('CODEX_SETUP_DATA_HOME') or
               Path(os.environ.get('XDG_DATA_HOME') or home/'.local/share')/'codex-setup')
     require(data.is_absolute() and data.resolve()==data,'Invalid toolchain root')

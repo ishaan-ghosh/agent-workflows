@@ -14,12 +14,23 @@ python3 -I setup.pyz plan both
 python3 -I setup.pyz install both
 ```
 
-Use `claude` or `codex` in place of `both` for one client. Close open sessions of that client first and start a new one afterwards. Keep `setup.pyz`: `doctor` checks an installation and `rollback` undoes it, and both need the file that installed it.
+Use `claude` or `codex` in place of `both` for one client. Close open sessions of that client first and start a new one afterwards. For Codex, `~/.local/bin` must be on your PATH.
+
+Keep `setup.pyz`. `doctor` checks an installation and `rollback` undoes it, and both need the file that installed it. To move to a newer version, roll back with the old file, then install with the new one.
+
+### If you already use Codex
+
+`plan` lists anything in your Codex home that blocks the install. Nothing is changed or downloaded until these are resolved:
+
+- **An existing `AGENTS.md`, agent or skill with the same name:** move it aside, for example `mv ~/.codex/AGENTS.md ~/.codex/AGENTS.personal.md`. The setup manages its own copy, so keep personal rules in your projects' `AGENTS.md` files.
+- **Different values in `config.toml`:** change them, or run `python3 -I setup.pyz install codex --migrate-managed-config` to save your values and replace them.
+
+You can install `claude` on its own in the meantime.
 
 You get:
 
 - The shared skills, read-only reviewers and workers, and the `shared-audit` and `worktree-handoff` workflows.
-- `/handoff` in Claude Code and `$handoff` in Codex. If you already have a handoff command, yours is kept.
+- `/handoff` in Claude Code and `$handoff` in Codex. If you already have your own handoff command, yours is kept.
 - Model routing from the Balanced profile. Claude uses Opus for planning, complex work and final checks, Sonnet for routine work and first reviews, and Haiku for lookups. Codex uses Astra for planning, reviews and verification, Sol for implementation and research, and Luna for lookups.
 
 [Installer details](#installer-details) covers existing configurations, launchers and recovery.
@@ -96,19 +107,12 @@ The plan reports destinations and launcher selection. Installation prepares the 
 
 ## Maintaining
 
-Everything the build reads is in this repository. `catalog/source` and `catalog/overlays` hold the shared skills, `vendor/claude-code-setup` the Claude hooks, agents and policy, and `vendor/codex-setup` the Codex installer, payload and pinned toolchain. Edit them here. The old repositories are kept for their history.
+Everything the build reads is in this repository. `catalog` holds the shared skills and roles, `vendor/claude-code-setup` the Claude hooks, agents and policy, and `vendor/codex-setup` the Codex installer, configuration and pinned toolchain. Edit them here. The old repositories are kept for their history.
 
-1. Make the change. After editing `vendor/codex-setup/payload`, run `node vendor/codex-setup/scripts/release-manifest.mjs --write`.
-2. Regenerate the locks and review their diff. A build stops if its output differs from them.
-
-   ```sh
-   python3 -B candidate_lock.py > /tmp/candidates.json && mv /tmp/candidates.json catalog/candidates.json
-   python3 -B candidate_lock.py --full > /tmp/full.json && mv /tmp/full.json catalog/full.json
-   ```
-
-3. If the `/handoff` files or the Balanced bundle changed, add the previously released digests to `catalog/handoff-commands.json` so existing copies can be upgraded.
-4. Run `node --test` and `python3 -B -m unittest -q`.
-5. Run `python3 -B portable_build.py --profile balanced`. It writes one installer under ignored `.local/installers/`. Copy it to `setup.pyz`, run `sha256sum setup.pyz > setup.pyz.sha256` and attach both to a GitHub release.
+1. Make the change. Shared skills live in `catalog/source`. If a file also has an entry in `catalog/overlays`, check its Codex version, because overlays replace fixed line numbers. The Claude agents, hooks and policy ship from `vendor/claude-code-setup`, and the Codex roles from `catalog/roles/codex`.
+2. Run `python3 -B candidate_lock.py --write` and review `git diff`. The locks cover the skills, roles, hooks, configuration and pinned toolchain, and a build stops if any of them differs. They do not cover the installer's own Python code or the `/handoff` files.
+3. Run `node --test` and `python3 -B -m unittest -q`. With a local Codex toolchain, `TEST_COPY_TOOLCHAIN=1` adds two full install and rollback tests.
+4. Run `python3 -B portable_build.py --profile balanced`. It writes one installer under ignored `.local/installers/`. Copy it to `setup.pyz`, run `sha256sum setup.pyz > setup.pyz.sha256` and attach both to a GitHub release.
 
 Set `CHECK_LOCAL_PINS=1` to also compare the shared skills with their original commits and rehearse upgrades from old plugin versions. Those two checks need full clones of the old repositories beside this checkout. The [catalog](catalog/README.md) lists additional integration checks. Historical benchmarks, private project pins and held-out probes stay local. The published tests use synthetic inputs and public setup revisions.
 

@@ -67,29 +67,37 @@ class PortableTests(unittest.TestCase):
         self.invoke('install','shared',fail=True)
         self.assertFalse((self.root/'share').exists())
 
-    def handoff(self,action,*clients,home=None):
+    def handoff(self,action,*clients,home=None,known=None,release='a'*64):
         from portable import manage_handoff
         home=home or self.home
         files={p:(ROOT/'skills/handoff'/p).read_bytes() for p in ('SKILL.md','scripts/pause.py','agents/openai.yaml')}
-        files['known.json']=(ROOT/'catalog/handoff-commands.json').read_bytes()
+        files['known.json']=json.dumps(known or {}).encode()
         out=io.StringIO()
         with contextlib.redirect_stdout(out):
-            manage_handoff(action,home,home/'.local/share/agent-workflows/.local/releases'/('a'*64),files,clients)
+            local=home/'.local/share/agent-workflows/.local'
+            if action!='plan':
+                local.mkdir(parents=True,exist_ok=True)
+            for client in clients:
+                manage_handoff(action,home,local/'releases'/release,files,client)
         return out.getvalue()
+
+    def owned(self,home=None):
+        return sorted(p.relative_to(home or self.home).as_posix() for p in (home or self.home).rglob('*')
+                      if p.is_file() and 'agent-workflows' not in p.parts)
 
     def test_handoff_follows_the_selected_clients(self):
         codex=self.home/'.agents/skills/handoff'
         claude=self.home/'.claude/skills/handoff'
-        self.assertIn('Missing',self.handoff('plan','claude','codex'))
-        self.assertFalse(codex.exists())
+        self.handoff('plan','claude','codex')
+        self.assertEqual(self.owned(),[])
         self.handoff('install','claude','codex')
-        self.handoff('doctor','claude','codex')
+        self.assertIn('ready',self.handoff('doctor','claude','codex'))
         self.assertEqual({p.relative_to(codex).as_posix() for p in codex.rglob('*') if p.is_file()},
                          {'SKILL.md','agents/openai.yaml','scripts/pause.py'})
         self.handoff('rollback','codex')
         # Claude still needs the shared writer.
         self.assertEqual([p.name for p in codex.rglob('*') if p.is_file()],['pause.py'])
-        self.handoff('doctor','claude')
+        self.assertIn('ready',self.handoff('doctor','claude'))
         self.handoff('rollback','claude')
         self.assertFalse(codex.exists() or claude.exists())
 
@@ -103,10 +111,98 @@ class PortableTests(unittest.TestCase):
                 own.write_text('mine')
                 for action in ('install','doctor','rollback'):
                     output=self.handoff(action,'claude',home=home)
-                    self.assertEqual([p for p in home.rglob('*') if p.is_file()],[own])
+                    self.assertEqual(self.owned(home),[name])
                     self.assertEqual(own.read_text(),'mine')
-                    if action!='rollback':
-                        self.assertIn('not installed',output)
+                    if action=='install':
+                        self.assertIn('own file',output)
+
+    def test_personal_claude_command_does_not_block_codex(self):
+        own=self.home/'.claude/commands/handoff.md'
+        own.parent.mkdir(parents=True)
+        own.write_text('mine')
+        self.handoff('install','claude','codex')
+        self.assertTrue((self.home/'.agents/skills/handoff/SKILL.md').is_file())
+        self.assertFalse((self.home/'.claude/skills').exists())
+        (self.home/'.agents/skills/handoff/SKILL.md').unlink()
+        self.assertIn('damaged or missing',self.handoff('doctor','claude','codex'))
+
+    def test_rollback_only_undoes_what_the_installer_wrote(self):
+        from install_handoff import commands
+        release=self.home/'.local/share/agent-workflows/.local/releases'/('a'*64)
+        files={p:(ROOT/'skills/handoff'/p).read_bytes() for p in ('SKILL.md','scripts/pause.py','agents/openai.yaml')}
+        # A copy that was already there and current is not ours to delete.
+        for path,data in commands(self.home,release,files).items():
+            if '.gemini' not in path.parts:
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(data)
+        before=self.owned()
+        self.handoff('install','claude','codex')
+        self.handoff('rollback','claude','codex')
+        self.assertEqual(self.owned(),before)
+
+    def test_rollback_restores_the_copy_it_upgraded(self):
+        from bundle import digest
+        command=self.home/'.claude/skills/handoff/SKILL.md'
+        command.parent.mkdir(parents=True)
+        command.write_text('earlier supported copy')
+        known={'.claude/skills/handoff/SKILL.md':[digest(command.read_bytes())]}
+        self.handoff('install','claude',known=known)
+        self.assertNotEqual(command.read_text(),'earlier supported copy')
+        self.handoff('install','claude',known=known)
+        self.handoff('rollback','claude',known=known)
+        self.assertEqual(command.read_text(),'earlier supported copy')
+        self.assertEqual(self.owned(),['.claude/skills/handoff/SKILL.md'])
+
+    def test_handoff_moves_between_releases_and_repairs_missing_files(self):
+        command=self.home/'.claude/skills/handoff/SKILL.md'
+        self.handoff('install','claude')
+        self.handoff('install','claude',release='b'*64)
+        self.assertIn('b'*64,command.read_text())
+        command.unlink()
+        self.assertIn('damaged or missing',self.handoff('doctor','claude',release='b'*64))
+        self.handoff('install','claude',release='b'*64)
+        command.write_text('garbage')
+        output=self.handoff('install','claude',release='b'*64)
+        self.assertIn(str(command),output)
+        self.assertIn('damaged or missing',self.handoff('doctor','claude',release='b'*64))
+        self.handoff('rollback','claude',release='b'*64)
+        self.assertEqual(self.owned(),['.claude/skills/handoff/SKILL.md'])
+        self.assertEqual(command.read_text(),'garbage')
+
+    def test_handoff_permission_errors_do_not_fail_the_client(self):
+        command=self.home/'.claude/skills/handoff/SKILL.md'
+        command.parent.mkdir(parents=True)
+        command.write_text('mine')
+        command.chmod(0)
+        self.addCleanup(command.chmod,0o600)
+        for action in ('install','doctor','rollback'):
+            self.handoff(action,'claude')
+        self.assertIn('Claude Code itself is not affected',self.handoff('install','claude'))
+
+    def test_interrupted_rollback_can_be_repeated(self):
+        from portable import run_client
+        self.handoff('install','claude','codex')
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_client('codex','rollback',True,lambda: self.fail('Codex was already rolled back'),
+                       lambda: self.handoff('rollback','codex'))
+        self.assertFalse((self.home/'.agents/skills/handoff/SKILL.md').exists())
+
+    def test_codex_conflicts_are_reported_before_any_change(self):
+        codex=self.home/'.codex'
+        codex.mkdir()
+        (codex/'AGENTS.md').write_text('mine')
+        (codex/'config.toml').write_text('model="mine"\napproval_policy="on-request"\n[agents]\nenabled=false\n')
+        output=self.invoke('plan','codex')
+        self.assertIn('AGENTS.md',output)
+        self.assertIn('agents.enabled, model',output)
+        self.assertNotIn('approval_policy',output)
+        self.assertIn('--migrate-managed-config',output)
+        for client in ('codex','both'):
+            self.invoke('install',client,fail=True)
+            self.assertEqual({p.name for p in self.home.iterdir()},{'.codex'})
+        (codex/'AGENTS.md').unlink()
+        (codex/'config.toml').unlink()
+        self.assertNotIn('AGENTS.md',self.invoke('plan','codex'))
 
     @unittest.skipUnless(shutil.which('claude'),'requires Claude CLI')
     def test_clean_claude(self):
@@ -123,9 +219,10 @@ class PortableTests(unittest.TestCase):
         self.assertTrue(writer.is_file())
         self.assertFalse((writer.parents[1]/'SKILL.md').exists())
         command.unlink()
-        self.invoke('doctor','claude',fail=True)
+        self.assertIn('damaged or missing',self.invoke('doctor','claude'))
         self.invoke('install','claude')
         self.invoke('rollback','claude')
+        self.assertIn('already rolled back',self.invoke('rollback','claude'))
         config=json.loads(settings.read_text())
         self.assertNotIn('statusLine',config)
         self.assertFalse(command.parent.exists())
@@ -218,7 +315,16 @@ for _ in range(300):
         self.invoke('install','both')
         self.assertEqual(os.readlink(launcher),'standalone')
         self.assertTrue(launcher.with_name('codex-managed').is_file())
-        self.invoke('rollback','both')
+        # Codex rolls back, then Claude refuses. Repeating the command must finish the job.
+        settings=self.home/'.claude/settings.json'
+        installed=settings.read_text()
+        altered=json.loads(installed)
+        altered['statusLine']['command']+=' '
+        settings.write_text(json.dumps(altered))
+        self.invoke('rollback','both',fail=True)
+        settings.write_text(installed)
+        self.assertIn('Nothing to roll back for Codex',self.invoke('rollback','both'))
+        self.assertEqual(list(self.home.rglob('handoff')),[])
         self.assertEqual(os.readlink(launcher),'standalone')
         self.assertFalse(launcher.with_name('codex-managed').exists())
 
