@@ -20,7 +20,7 @@ You get:
 
 - The shared skills, read-only reviewers and workers, and the `shared-audit` and `worktree-handoff` workflows.
 - `/handoff` in Claude Code and `$handoff` in Codex. If you already have a handoff command, yours is kept.
-- Model routing from the Balanced profile. Claude uses Opus for planning, complex work and final checks, Sonnet for routine work and first reviews, and Haiku for lookups. Codex uses Astra for everything except lookups, which use Luna.
+- Model routing from the Balanced profile. Claude uses Opus for planning, complex work and final checks, Sonnet for routine work and first reviews, and Haiku for lookups. Codex uses Astra for planning, reviews and verification, Sol for implementation and research, and Luna for lookups.
 
 [Installer details](#installer-details) covers existing configurations, launchers and recovery.
 

@@ -95,14 +95,16 @@ class Transition(unittest.TestCase):
         with self.assertRaises(ValueError):
             save('invalid',['bad\nagent'])
 
-    def test_balanced_codex_uses_astra_except_for_collection(self):
+    def test_balanced_codex_splits_judgment_implementation_and_collection(self):
         files=payload('balanced')
         models={Path(p).stem:tomllib.loads(raw.decode())['model'] for p,raw in files.items()
                 if p.startswith('codex/agents/')}
-        self.assertEqual(len(models),8)
-        self.assertEqual(models.pop('repo_explorer'),'gpt-6-luna')
-        self.assertEqual(set(models.values()),{'gpt-6.3-astra'})
+        astra,sol='gpt-6.3-astra','gpt-6.2-sol'
+        self.assertEqual(models,dict(reviewer=astra,audit_verifier=astra,final_reviewer=astra,
+                                     complex_worker=sol,mechanical_worker=sol,
+                                     web_researcher=sol,github_researcher=sol,repo_explorer='gpt-6-luna'))
         routes=json.loads(files['routes.json'])
+        self.assertEqual((routes['codex']['parent'],routes['codex']['planning']),(astra,astra))
         self.assertEqual(routes['claude']['worker'],'sonnet')
         self.assertEqual(json.loads(payload('economy')['routes.json'])['codex']['worker'],'gpt-6.2-sol')
 

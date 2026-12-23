@@ -9,6 +9,6 @@
     "thorough": {"parent":"deep","planning":"deep","collection":"light","research":"deep","worker":"deep","complex":"deep","review":"deep","gate":"deep"}
   },
   "overrides": {
-    "codex": {"balanced": {"research":"deep","worker":"deep","review":"deep"}}
+    "codex": {"balanced": {"complex":"standard","review":"deep"}}
   }
 }
